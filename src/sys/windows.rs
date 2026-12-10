@@ -1,0 +1,159 @@
+//! Windows backend for BootMyUSB.
+//!
+//! Not tested on a real Windows machine yet. The commands follow the
+//! documented behaviour of diskpart, PowerShell and raw device paths.
+
+use crate::{run, run_stream, Ctx, Disk, Part};
+use std::fs::{File, OpenOptions};
+
+pub fn sandboxed() -> bool {
+    false
+}
+
+pub fn command(prog: &str, args: &[&str]) -> (String, Vec<String>) {
+    (
+        prog.to_string(),
+        args.iter().map(|s| s.to_string()).collect(),
+    )
+}
+
+fn powershell(script: &str) -> (i32, String) {
+    run(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", script],
+    )
+}
+
+fn disk_arg(id: &str) -> String {
+    id.to_string()
+}
+
+pub fn is_admin() -> bool {
+    let (code, _) = run("net", &["session"]);
+    code == 0
+}
+
+pub fn list_disks() -> Vec<Disk> {
+    let (code, out) = powershell(
+        "Get-Disk | Where-Object { $_.BusType -eq 'USB' -or $_.BusType -eq 'Removable' } | \
+         ForEach-Object { \"$($_.Number)|$($_.FriendlyName)|$($_.Size)|$($_.SerialNumber)|$($_.BusType)\" }",
+    );
+    if code != 0 {
+        return Vec::new();
+    }
+    let mut disks = Vec::new();
+    for line in out.lines() {
+        let f: Vec<&str> = line.split('|').collect();
+        if f.len() < 3 {
+            continue;
+        }
+        let num = f[0].trim().to_string();
+        if num.is_empty() {
+            continue;
+        }
+        let model = f[1].trim().to_string();
+        let size: u64 = f[2].trim().parse().unwrap_or(0);
+        let serial = f.get(3).unwrap_or(&"").trim().to_string();
+        let tran = f.get(4).unwrap_or(&"usb").trim().to_lowercase();
+        let mut parts = Vec::new();
+        let (pc, pout) = powershell(&format!(
+            "Get-Partition -DiskNumber {} -ErrorAction SilentlyContinue | \
+             ForEach-Object {{ \"$($_.PartitionNumber)|$($_.DriveLetter)|$($_.Size)\" }}",
+            num
+        ));
+        if pc == 0 {
+            for pl in pout.lines() {
+                let pf: Vec<&str> = pl.split('|').collect();
+                if pf.len() < 3 {
+                    continue;
+                }
+                let letter = pf[1].trim();
+                let psize: u64 = pf[2].trim().parse().unwrap_or(0);
+                parts.push(Part {
+                    path: if letter.is_empty() {
+                        format!("Disque {} partition {}", num, pf[0].trim())
+                    } else {
+                        format!("{}:", letter)
+                    },
+                    fstype: String::new(),
+                    size: psize,
+                    mounts: if letter.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![format!("{}:\\", letter)]
+                    },
+                });
+            }
+        }
+        disks.push(Disk {
+            id: num.clone(),
+            name: format!("Disque {} — {}", num, model),
+            model,
+            size,
+            tran,
+            serial,
+            parts,
+        });
+    }
+    disks
+}
+
+pub fn open_device(dev: &str) -> Result<File, String> {
+    let path = format!(r"\\.\PhysicalDrive{}", disk_arg(dev));
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("Ouverture de {} impossible : {}", path, e))
+}
+
+fn diskpart(script: &str, ctx: &Ctx) -> Result<(), String> {
+    let dir = std::env::temp_dir();
+    let file = dir.join(format!("bootmyusb-{}.txt", std::process::id()));
+    std::fs::write(&file, script).map_err(|e| format!("Écriture du script : {}", e))?;
+    let path = file.to_string_lossy().to_string();
+    let code = run_stream("diskpart", &["/s", &path], ctx);
+    let _ = std::fs::remove_file(&file);
+    if code != 0 {
+        return Err(format!("diskpart a échoué (code {}).", code));
+    }
+    Ok(())
+}
+
+pub fn prepare_target(dev: &str, _image_mode: bool, ctx: &Ctx) -> Result<(), String> {
+    ctx.log("Démontage des volumes avec diskpart.");
+    diskpart(&format!("select disk {}\nclean\n", dev), ctx)
+}
+
+pub fn badblocks(_dev: &str, _ctx: &Ctx) -> Result<(), String> {
+    Err("Le test des blocs n'est pas disponible sous Windows.".to_string())
+}
+
+pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Result<(), String> {
+    let fs_name = match fs {
+        "FAT32" => "fat32",
+        "exFAT" => "exfat",
+        "NTFS" => "ntfs",
+        "ext4" => return Err("ext4 n'est pas lisible par Windows.".to_string()),
+        other => return Err(format!("Système de fichiers inconnu : {}", other)),
+    };
+    let mut script = format!("select disk {}\nclean\n", dev);
+    if scheme == "GPT" {
+        script.push_str("convert gpt\n");
+    } else {
+        script.push_str("convert mbr\n");
+    }
+    script.push_str("create partition primary\n");
+    let clean_label: String = label.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(11).collect();
+    if clean_label.is_empty() {
+        script.push_str(&format!("format fs={} quick\n", fs_name));
+    } else {
+        script.push_str(&format!("format fs={} quick label=\"{}\"\n", fs_name, clean_label));
+    }
+    script.push_str("assign\n");
+    diskpart(&script, ctx)?;
+    let _ = run("cmd", &["/C", "echo.", ">", "nul"]);
+    ctx.log(format!("Disque {} formaté en {}.", dev, fs));
+    Ok(())
+}
+

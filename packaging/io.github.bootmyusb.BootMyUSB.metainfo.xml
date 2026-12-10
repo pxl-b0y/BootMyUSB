@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.bootmyusb.BootMyUSB</id>
+  <name>BootMyUSB</name>
+  <summary>Crée des clés USB amorçables</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      BootMyUSB écrit une image ISO, IMG, RAW ou VHD sur une clé USB,
+      vérifie la copie avec une empreinte SHA-256, et formate la clé
+      en FAT32, exFAT, NTFS ou ext4 avec une table MBR ou GPT.
+    </p>
+    <p>
+      C'est un dérivé de Rufus, réécrit pour Linux et Windows.
+      Le disque système est toujours exclu de la liste.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.bootmyusb.BootMyUSB.desktop</launchable>
+  <developer_name>BootMyUSB contributors</developer_name>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-10"/>
+  </releases>
+</component>

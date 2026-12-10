@@ -1,0 +1,36 @@
+app-id: io.github.bootmyusb.BootMyUSB
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: bootmyusb
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=all
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: bootmyusb
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/bootmyusb/cargo
+      build-args:
+        - --share=network
+    build-commands:
+      # Compilé dans le SDK : le binaire n'a pas besoin d'une glibc plus
+      # récente que celle de la machine.
+      - cargo build --release --locked
+      - install -Dm755 target/release/bootmyusb /app/bin/bootmyusb
+      - sed -i 's/^Icon=.*/Icon=io.github.bootmyusb.BootMyUSB/' bootmyusb.desktop
+      - install -Dm644 bootmyusb.desktop /app/share/applications/io.github.bootmyusb.BootMyUSB.desktop
+      - install -Dm644 bootmyusb.svg /app/share/icons/hicolor/scalable/apps/io.github.bootmyusb.BootMyUSB.svg
+      - install -Dm644 io.github.bootmyusb.BootMyUSB.metainfo.xml /app/share/metainfo/io.github.bootmyusb.BootMyUSB.metainfo.xml
+    sources:
+      - type: dir
+        path: ../build-src

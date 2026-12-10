@@ -1,0 +1,24 @@
+[package]
+name = "bootmyusb"
+version = "1.0.0"
+edition = "2021"
+description = "BootMyUSB - create bootable USB drives (derived from Rufus)"
+license = "GPL-3.0-or-later"
+readme = "README.md"
+keywords = ["usb", "bootable", "iso", "flash", "rufus"]
+categories = ["command-line-utilities", "gui"]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "x11",
+    "wayland",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

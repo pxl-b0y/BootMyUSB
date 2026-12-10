@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=BootMyUSB
+GenericName=Bootable USB creator
+Comment=Crée des clés USB amorçables depuis une image ISO
+Exec=bootmyusb
+Icon=bootmyusb
+Terminal=false
+Categories=Utility;
+Keywords=usb;iso;boot;flash;
+StartupNotify=false
