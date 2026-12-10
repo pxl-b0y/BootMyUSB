@@ -21,8 +21,12 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-const VERSION: &str = "1.0.0";
+use i18n::{t, tf};
+
+const VERSION: &str = "1.1.0";
 const CHUNK: usize = 4 * 1024 * 1024;
+
+mod i18n;
 
 #[cfg(target_os = "linux")]
 #[path = "sys/linux.rs"]
@@ -160,12 +164,14 @@ pub struct JobSpec {
     pub badblocks: bool,
     pub events: PathBuf,
     pub cancel: PathBuf,
+    /// "fr" or "en": the worker speaks the language of the window.
+    pub lang: String,
 }
 
 impl JobSpec {
     fn encode(&self) -> String {
         format!(
-            "mode\t{}\ndevice\t{}\nimage\t{}\nfs\t{}\nlabel\t{}\nscheme\t{}\nverify\t{}\nbadblocks\t{}\nevents\t{}\ncancel\t{}\n",
+            "mode\t{}\ndevice\t{}\nimage\t{}\nfs\t{}\nlabel\t{}\nscheme\t{}\nverify\t{}\nbadblocks\t{}\nevents\t{}\ncancel\t{}\nlang\t{}\n",
             self.mode,
             self.device,
             self.image,
@@ -175,7 +181,8 @@ impl JobSpec {
             self.verify as u8,
             self.badblocks as u8,
             self.events.display(),
-            self.cancel.display()
+            self.cancel.display(),
+            self.lang
         )
     }
 
@@ -188,7 +195,7 @@ impl JobSpec {
         }
         let get = |k: &str| map.get(k).cloned().unwrap_or_default();
         if get("device").is_empty() {
-            return Err("Spécification incomplète : aucun périphérique.".to_string());
+            return Err(t("Spécification incomplète : aucun périphérique.", "Incomplete task: no device.").to_string());
         }
         Ok(JobSpec {
             mode: get("mode"),
@@ -201,15 +208,20 @@ impl JobSpec {
             badblocks: get("badblocks") == "1",
             events: PathBuf::from(get("events")),
             cancel: PathBuf::from(get("cancel")),
+            lang: get("lang"),
         })
     }
 }
 
 fn run_job(spec: &JobSpec, ctx: &Ctx) -> Result<(), String> {
-    ctx.log(format!(
-        "=== {} sur {} ===",
-        if spec.mode == "image" { "Écriture" } else { "Formatage" },
-        spec.device
+    let action = if spec.mode == "image" {
+        t("Écriture", "Writing")
+    } else {
+        t("Formatage", "Formatting")
+    };
+    ctx.log(tf(
+        format!("=== {} sur {} ===", action, spec.device),
+        format!("=== {} on {} ===", action, spec.device),
     ));
     sys::prepare_target(&spec.device, spec.mode == "image", ctx)?;
     if spec.badblocks {
@@ -257,9 +269,15 @@ fn which(prog: &str) -> bool {
 
 pub fn human_size(n: u64) -> String {
     let mut v = n as f64;
-    for unit in ["o", "Kio", "Mio", "Gio", "Tio"] {
-        if v < 1024.0 || unit == "Tio" {
-            return if unit == "o" {
+    for unit in [
+        t("o", "B"),
+        t("Kio", "KiB"),
+        t("Mio", "MiB"),
+        t("Gio", "GiB"),
+        t("Tio", "TiB"),
+    ] {
+        if v < 1024.0 || unit == "TiB" || unit == "Tio" {
+            return if unit == "o" || unit == "B" {
                 format!("{} {}", n, unit)
             } else {
                 format!("{:.1} {}", v, unit)
@@ -267,7 +285,7 @@ pub fn human_size(n: u64) -> String {
         }
         v /= 1024.0;
     }
-    format!("{} o", n)
+    format!("{} {}", n, t("o", "B"))
 }
 
 pub fn run(cmd: &str, args: &[&str]) -> (i32, String) {
@@ -293,7 +311,7 @@ pub fn run_stream(cmd: &str, args: &[&str], ctx: &Ctx) -> i32 {
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
-            ctx.log(format!("Échec du lancement : {}", e));
+            ctx.log(tf(format!("Échec du lancement : {}", e), format!("Cannot start: {}", e)));
             return -1;
         }
     };
@@ -329,7 +347,7 @@ pub fn run_stream(cmd: &str, args: &[&str], ctx: &Ctx) -> i32 {
     loop {
         if ctx.cancelled() {
             let _ = child.kill();
-            ctx.log("Processus interrompu.");
+            ctx.log(t("Processus interrompu.", "Process stopped."));
             break;
         }
         match child.try_wait() {
@@ -345,7 +363,7 @@ pub fn run_stream(cmd: &str, args: &[&str], ctx: &Ctx) -> i32 {
 }
 
 pub fn open_image(path: &str) -> Result<File, String> {
-    File::open(path).map_err(|e| format!("Ouverture de l'image impossible : {}", e))
+    File::open(path).map_err(|e| tf(format!("Ouverture de l'image impossible : {}", e), format!("Cannot open the image: {}", e)))
 }
 
 pub fn write_image(
@@ -357,23 +375,23 @@ pub fn write_image(
     let mut src = open_image(image_path)?;
     let total = src
         .metadata()
-        .map_err(|e| format!("Taille de l'image inconnue : {}", e))?
+        .map_err(|e| tf(format!("Taille de l'image inconnue : {}", e), format!("Unknown image size: {}", e)))?
         .len();
     if total == 0 {
-        return Err("L'image est vide.".to_string());
+        return Err(t("L'image est vide.", "The image is empty.").to_string());
     }
     let mut dst = sys::open_device(dev_id)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; CHUNK];
     let mut done: u64 = 0;
-    ctx.progress(0.0, "Écriture de l'image");
+    ctx.progress(0.0, t("Écriture de l'image", "Writing the image"));
     loop {
         if ctx.cancelled() {
-            return Err("Annulé.".to_string());
+            return Err(t("Annulé.", "Cancelled.").to_string());
         }
         let n = src
             .read(&mut buf)
-            .map_err(|e| format!("Lecture de l'image impossible : {}", e))?;
+            .map_err(|e| tf(format!("Lecture de l'image impossible : {}", e), format!("Cannot read the image: {}", e)))?;
         if n == 0 {
             break;
         }
@@ -381,28 +399,38 @@ pub fn write_image(
             hasher.update(&buf[..n]);
         }
         dst.write_all(&buf[..n])
-            .map_err(|e| format!("Écriture sur le disque impossible : {}", e))?;
+            .map_err(|e| tf(format!("Écriture sur le disque impossible : {}", e), format!("Cannot write to the disk: {}", e)))?;
         done += n as u64;
         ctx.progress(
             done as f64 / total as f64,
-            &format!(
-                "Écriture {} / {}",
-                human_size(done.min(total)),
-                human_size(total)
+            &tf(
+                format!(
+                    "Écriture {} / {}",
+                    human_size(done.min(total)),
+                    human_size(total)
+                ),
+                format!(
+                    "Written {} / {}",
+                    human_size(done.min(total)),
+                    human_size(total)
+                ),
             ),
         );
     }
     dst.flush().ok();
     dst.sync_all()
-        .map_err(|e| format!("Synchronisation impossible : {}", e))?;
+        .map_err(|e| tf(format!("Synchronisation impossible : {}", e), format!("Cannot flush the disk: {}", e)))?;
     drop(dst);
-    ctx.log(format!("Image écrite : {} octets sur {}.", done, dev_id));
+    ctx.log(tf(
+        format!("Image écrite : {} octets sur {}.", done, dev_id),
+        format!("Image written: {} bytes to {}.", done, dev_id),
+    ));
     Ok(if want_hash { Some(hasher.finish()) } else { None })
 }
 
 pub fn verify_image(dev_id: &str, image_path: &str, ctx: &Ctx) -> Result<(), String> {
     let len = std::fs::metadata(image_path)
-        .map_err(|e| format!("Image introuvable : {}", e))?
+        .map_err(|e| tf(format!("Image introuvable : {}", e), format!("Image not found: {}", e)))?
         .len();
     let mut src = open_image(image_path)?;
     let mut dst = sys::open_device(dev_id)?;
@@ -412,32 +440,39 @@ pub fn verify_image(dev_id: &str, image_path: &str, ctx: &Ctx) -> Result<(), Str
     let mut a = vec![0u8; CHUNK];
     let mut b = vec![0u8; CHUNK];
     let mut done: u64 = 0;
-    ctx.progress(0.0, "Vérification");
+    ctx.progress(0.0, t("Vérification", "Checking"));
     while done < len {
         if ctx.cancelled() {
-            return Err("Annulé.".to_string());
+            return Err(t("Annulé.", "Cancelled.").to_string());
         }
         let n = src.read(&mut a).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
         }
         dst.read_exact(&mut b[..n])
-            .map_err(|e| format!("Lecture du disque impossible : {}", e))?;
+            .map_err(|e| tf(format!("Lecture du disque impossible : {}", e), format!("Cannot read the disk: {}", e)))?;
         hs.update(&a[..n]);
         hd.update(&b[..n]);
         done += n as u64;
         ctx.progress(
             done as f64 / len as f64,
-            &format!("Vérification {} / {}", human_size(done), human_size(len)),
+            &tf(
+                format!("Vérification {} / {}", human_size(done), human_size(len)),
+                format!("Checked {} / {}", human_size(done), human_size(len)),
+            ),
         );
     }
     let (x, y) = (hs.hex(), hd.hex());
-    ctx.log(format!("Empreinte image : {}", x));
-    ctx.log(format!("Empreinte disque : {}", y));
+    ctx.log(tf(format!("Empreinte image : {}", x), format!("Image checksum: {}", x)));
+    ctx.log(tf(format!("Empreinte disque : {}", y), format!("Disk checksum: {}", y)));
     if x != y {
-        return Err("Vérification échouée : les empreintes diffèrent.".to_string());
+        return Err(t(
+            "Vérification échouée : les empreintes diffèrent.",
+            "Check failed: the checksums differ.",
+        )
+        .to_string());
     }
-    ctx.log("Vérification réussie.");
+    ctx.log(t("Vérification réussie.", "Check passed."));
     Ok(())
 }
 
@@ -455,7 +490,10 @@ pub fn hash_file(path: &str, ctx: &Ctx) -> Result<String, String> {
         h.update(&buf[..n]);
         done += n as u64;
         if total > 0 {
-            ctx.progress(done as f64 / total as f64, "Calcul de l'empreinte");
+            ctx.progress(
+                done as f64 / total as f64,
+                t("Calcul de l'empreinte", "Computing the checksum"),
+            );
         }
     }
     Ok(h.hex())
@@ -704,11 +742,14 @@ impl App {
             badblocks: false,
             confirm: false,
             log: vec![
-                "BootMyUSB prêt.".to_string(),
-                format!("Fichiers d'état : {}", dir.display()),
+                t("BootMyUSB prêt.", "BootMyUSB ready.").to_string(),
+                tf(
+                    format!("Fichiers d'état : {}", dir.display()),
+                    format!("State files: {}", dir.display()),
+                ),
             ],
             progress: 0.0,
-            message: "Prêt".to_string(),
+            message: t("Prêt", "Ready").to_string(),
             running: false,
             events: dir.join(format!("q-{}-events.log", stamp)),
             cancel: dir.join(format!("q-{}-cancel", stamp)),
@@ -754,7 +795,10 @@ impl App {
                 self.scan_rx = None;
                 self.scanning = false;
                 self.log
-                    .push(format!("Détection : {} périphérique(s).", self.disks.len()));
+                    .push(tf(
+                        format!("Détection : {} périphérique(s).", self.disks.len()),
+                        format!("Found {} device(s).", self.disks.len()),
+                    ));
             }
         }
     }
@@ -772,9 +816,9 @@ impl App {
         // Write the task in one go, so the helper never reads half a file.
         let tmp = spec_path.with_extension("tmp");
         std::fs::write(&tmp, spec.encode())
-            .map_err(|e| format!("Impossible d'écrire la tâche : {}", e))?;
+            .map_err(|e| tf(format!("Impossible d'écrire la tâche : {}", e), format!("Cannot write the task: {}", e)))?;
         std::fs::rename(&tmp, &spec_path)
-            .map_err(|e| format!("Impossible d'écrire la tâche : {}", e))?;
+            .map_err(|e| tf(format!("Impossible d'écrire la tâche : {}", e), format!("Cannot write the task: {}", e)))?;
         self.read_pos = 0;
         self.started = Instant::now();
         self.last_event = Instant::now();
@@ -788,7 +832,7 @@ impl App {
             worker_main(&path);
         });
         self.local = true;
-        self.message = "Démarrage…".to_string();
+        self.message = t("Démarrage…", "Starting…").to_string();
         Ok(())
     }
 
@@ -801,10 +845,14 @@ impl App {
             // setsid: the helper survives when the terminal is closed.
             let detach = if which("setsid") { "setsid " } else { "" };
             let cmdline = format!(
-                "sudo {}{} --helper '{}'; echo; printf 'Assistant pret. Tu peux fermer cette fenetre.'; read -r",
+                "sudo {}{} --helper '{}'; echo '{}'; read -r",
                 detach,
                 quote(&exe.display().to_string()),
-                quote(&dir)
+                quote(&dir),
+                t(
+                    "Assistant pret. Tu peux fermer cette fenetre. ",
+                    "Helper ready. You can close this window. "
+                )
             );
             let terminals: [(&str, &str); 4] = [
                 ("ptyxis", "--"),
@@ -826,14 +874,25 @@ impl App {
                 {
                     self.helper_spawned = true;
                     self.last_event = Instant::now();
-                    self.message = "Mot de passe demandé dans le terminal".to_string();
+                    self.message = t(
+                        "Mot de passe demandé dans le terminal",
+                        "Password asked in the terminal",
+                    )
+                    .to_string();
                     self.log.push(
-                        "Terminal ouvert : tape ton mot de passe une seule fois.".to_string(),
+                        tf(
+                            "Terminal ouvert : tape ton mot de passe une seule fois.",
+                            "Terminal opened: type your password once.",
+                        ),
                     );
                     return Ok(());
                 }
             }
-            Err("Aucun terminal trouvé pour la demande de mot de passe.".to_string())
+            Err(t(
+                "Aucun terminal trouvé pour la demande de mot de passe.",
+                "No terminal found for the password request.",
+            )
+            .to_string())
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -867,14 +926,16 @@ impl App {
         let alive = self.helper_alive();
         if alive && !self.helper_ready {
             self.helper_ready = true;
-            self.log.push("Assistant administrateur prêt.".to_string());
+            self.log
+                .push(t("Assistant administrateur prêt.", "Admin helper ready.").to_string());
             if !self.running {
-                self.message = "Prêt".to_string();
+                self.message = t("Prêt", "Ready").to_string();
             }
         } else if !alive && self.helper_ready && !self.running {
             self.helper_ready = false;
             self.helper_spawned = false;
-            self.log.push("Assistant administrateur arrêté.".to_string());
+            self.log
+                .push(t("Assistant administrateur arrêté.", "Admin helper stopped.").to_string());
         } else if !alive
             && !self.helper_ready
             && self.helper_spawned
@@ -883,7 +944,10 @@ impl App {
             // The terminal was closed without a password.
             self.helper_spawned = false;
             self.log.push(
-                "Pas d'assistant : clique sur « Donner les droits » quand tu veux.".to_string(),
+                tf(
+                    "Pas d'assistant : clique sur « Donner les droits » quand tu veux.",
+                    "No helper: click on « Grant rights » when you want.",
+                ),
             );
         }
     }
@@ -915,14 +979,22 @@ impl App {
         if self.read_pos == 0 && !self.local {
             let secs = self.started.elapsed().as_secs();
             self.message = if secs < 40 {
-                "En attente de l'assistant…".to_string()
+                t("En attente de l'assistant…", "Waiting for the helper…").to_string()
             } else {
-                "L'assistant ne répond pas. Ferme et relance BootMyUSB.".to_string()
+                t(
+                    "L'assistant ne répond pas. Ferme et relance BootMyUSB.",
+                    "The helper does not answer. Close BootMyUSB and open it again.",
+                )
+                .to_string()
             };
             return;
         }
         if self.last_event.elapsed().as_secs() > 20 && self.read_pos > 0 {
-            self.message = "Écriture en cours (plus de nouvelles de l'assistant).".to_string();
+            self.message = t(
+                "Écriture en cours (plus de nouvelles de l'assistant).",
+                "Writing (no more news from the helper).",
+            )
+            .to_string();
         }
     }
 
@@ -947,9 +1019,9 @@ impl App {
                 let msg = it.next().unwrap_or("");
                 if flag == "ok" {
                     self.progress = 1.0;
-                    self.message = "Terminé".to_string();
+                    self.message = t("Terminé", "Done").to_string();
                 } else {
-                    self.message = format!("Échec : {}", msg);
+                    self.message = tf(format!("Échec : {}", msg), format!("Failed: {}", msg));
                 }
                 self.running = false;
                 self.scan();
@@ -960,11 +1032,11 @@ impl App {
 
     fn start(&mut self) {
         let Some(disk) = self.current() else {
-            self.message = "Aucune clé USB détectée.".to_string();
+            self.message = t("Aucune clé USB détectée.", "No USB drive found.").to_string();
             return;
         };
         if self.mode == Mode::Image && self.image.is_empty() {
-            self.message = "Choisis une image.".to_string();
+            self.message = t("Choisis une image.", "Choose an image.").to_string();
             return;
         }
         let spec = JobSpec {
@@ -978,6 +1050,7 @@ impl App {
             badblocks: self.badblocks,
             events: self.events.clone(),
             cancel: self.cancel.clone(),
+            lang: i18n::code().to_string(),
         };
         self.log.clear();
         self.progress = 0.0;
@@ -987,12 +1060,16 @@ impl App {
             if self.admin {
                 self.spawn_local(&path)
             } else if self.helper_alive() {
-                self.message = "Tâche envoyée à l'assistant".to_string();
+                self.message = t("Tâche envoyée à l'assistant", "Task sent to the helper").to_string();
                 self.log
-                    .push("Tâche envoyée à l'assistant administrateur.".to_string());
+                    .push(t("Tâche envoyée à l'assistant administrateur.", "Task sent to the admin helper.").to_string());
                 Ok(())
             } else {
-                Err("Droits administrateur absents. Clique sur « Donner les droits ».".to_string())
+                Err(t(
+                    "Droits administrateur absents. Clique sur « Donner les droits ».",
+                    "No admin rights. Click on « Grant rights ».",
+                )
+                .to_string())
             }
         });
         match result {
@@ -1008,13 +1085,19 @@ impl App {
     fn cancel_job(&mut self) {
         if self.cancel.exists() {
             self.running = false;
-            self.message = "Annulé.".to_string();
+            self.message = t("Annulé.", "Cancelled.").to_string();
             return;
         }
         let _ = std::fs::write(&self.cancel, b"1");
-        self.message = "Annulation demandée…".to_string();
+        self.message = t("Annulation demandée…", "Cancel requested…").to_string();
         self.log
-                        .push("Annulation demandée. L'assistant s'arrête au prochain bloc.".to_string());
+                        .push(
+            t(
+                "Annulation demandée. L'assistant s'arrête au prochain bloc.",
+                "Cancel requested. The helper stops after the current block.",
+            )
+            .to_string(),
+        );
     }
 }
 
@@ -1069,20 +1152,25 @@ impl eframe::App for App {
             ui.add_space(2.0);
             if self.sandbox {
                 ui.label(
-                    egui::RichText::new(
+                    egui::RichText::new(t(
                         "Version Flatpak : la détection, les empreintes et le choix d'image marchent. \
                          Pour écrire sur une clé, utilise la version .deb, .rpm ou AppImage.",
-                    )
+                        "Flatpak build: detection, checksums and image choice work. \
+                         To write a drive, use the .deb, .rpm or AppImage version.",
+                    ))
                     .color(egui::Color32::from_rgb(220, 170, 80)),
                 );
             }
             let badge = if self.admin {
-                egui::RichText::new("administrateur").color(egui::Color32::from_rgb(85, 200, 130))
+                egui::RichText::new(t("administrateur", "administrator")).color(egui::Color32::from_rgb(85, 200, 130))
             } else if self.helper_ready {
-                egui::RichText::new("administrateur (assistant prêt)")
+                egui::RichText::new(t("administrateur (assistant prêt)", "administrator (helper ready)"))
                     .color(egui::Color32::from_rgb(85, 200, 130))
             } else {
-                egui::RichText::new("droits administrateur demandés au lancement")
+                egui::RichText::new(t(
+                    "droits administrateur demandés au lancement",
+                    "admin rights requested at launch",
+                ))
                     .color(egui::Color32::from_rgb(220, 170, 80))
             };
             ui.label(badge);
@@ -1110,16 +1198,16 @@ impl App {
     fn ui_device(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(egui::RichText::new("PÉRIPHÉRIQUE").small().strong());
+            ui.label(egui::RichText::new(t("PÉRIPHÉRIQUE", "DEVICE")).small().strong());
             ui.horizontal(|ui| {
                 let text = self
                     .current()
                     .map(|d| format!("{} — {}", d.name, human_size(d.size)))
                     .unwrap_or_else(|| {
                         if self.scanning {
-                            "Recherche…".to_string()
+                            t("Recherche…", "Scanning…").to_string()
                         } else {
-                            "Aucun périphérique amovible".to_string()
+                            t("Aucun périphérique amovible", "No removable device").to_string()
                         }
                     });
                 egui::ComboBox::from_id_salt("device")
@@ -1134,14 +1222,14 @@ impl App {
                             );
                         }
                     });
-                if ui.button("Actualiser").clicked() {
+                if ui.button(t("Actualiser", "Refresh")).clicked() {
                     self.scan();
                 }
             });
             if let Some(d) = self.current() {
                 let mut text = format!("{} · {} · {}", d.model, human_size(d.size), d.id);
                 if !d.serial.is_empty() {
-                    text.push_str(&format!(" · n° {}", d.serial));
+                    text.push_str(&tf(format!(" · n° {}", d.serial), format!(" · serial {}", d.serial)));
                 }
                 if !d.parts.is_empty() {
                     let parts: Vec<String> = d
@@ -1171,20 +1259,28 @@ impl App {
             ui.set_min_width(ui.available_width());
             ui.label(egui::RichText::new("MODE").small().strong());
             ui.horizontal(|ui| {
-                ui.radio_value(&mut self.mode, Mode::Image, "Écrire une image ISO / IMG");
-                ui.radio_value(&mut self.mode, Mode::Format, "Formater seulement");
+                ui.radio_value(
+                    &mut self.mode,
+                    Mode::Image,
+                    t("Écrire une image ISO / IMG", "Write an ISO / IMG image"),
+                );
+                ui.radio_value(
+                    &mut self.mode,
+                    Mode::Format,
+                    t("Formater seulement", "Format only"),
+                );
             });
             let image_mode = self.mode == Mode::Image;
             ui.add_enabled_ui(image_mode, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("Choisir un fichier…").clicked() {
+                    if ui.button(t("Choisir un fichier…", "Choose a file…")).clicked() {
                         let start = std::env::var("HOME")
                             .map(PathBuf::from)
                             .unwrap_or_else(|_| PathBuf::from("/"));
                         self.picker = Some(Picker::new(start));
                     }
                     let shown = if self.image.is_empty() {
-                        "Aucune image".to_string()
+                        t("Aucune image", "No image").to_string()
                     } else {
                         Path::new(&self.image)
                             .file_name()
@@ -1196,7 +1292,7 @@ impl App {
             });
             ui.add_enabled_ui(!image_mode, |ui| {
                 egui::Grid::new("fmt").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Système de fichiers");
+                    ui.label(t("Système de fichiers", "File system"));
                     egui::ComboBox::from_id_salt("fs")
                         .selected_text(FS_CHOICES[self.fs_idx])
                         .show_ui(ui, |ui| {
@@ -1205,14 +1301,14 @@ impl App {
                             }
                         });
                     ui.end_row();
-                    ui.label("Nom du volume");
+                    ui.label(t("Nom du volume", "Volume name"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.label)
-                            .hint_text("facultatif")
+                            .hint_text(t("facultatif", "optional"))
                             .desired_width(200.0),
                     );
                     ui.end_row();
-                    ui.label("Table de partitions");
+                    ui.label(t("Table de partitions", "Partition table"));
                     egui::ComboBox::from_id_salt("scheme")
                         .selected_text(SCHEMES[self.scheme_idx])
                         .show_ui(ui, |ui| {
@@ -1229,10 +1325,19 @@ impl App {
     fn ui_options(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(egui::RichText::new("OPTIONS").small().strong());
-            ui.checkbox(&mut self.verify, "Vérifier après écriture (SHA-256)");
+            ui.label(egui::RichText::new(t("OPTIONS", "OPTIONS")).small().strong());
+            ui.checkbox(
+                &mut self.verify,
+                t(
+                    "Vérifier après écriture (SHA-256)",
+                    "Verify after writing (SHA-256)",
+                ),
+            );
             #[cfg(target_os = "linux")]
-            ui.checkbox(&mut self.badblocks, "Tester les blocs (destructif)");
+            ui.checkbox(
+                &mut self.badblocks,
+                t("Tester les blocs (destructif)", "Test blocks (destructive)"),
+            );
         });
     }
 
@@ -1241,7 +1346,10 @@ impl App {
             ui.set_min_width(ui.available_width());
             ui.checkbox(
                 &mut self.confirm,
-                "Je comprends que toutes les données de la clé seront effacées",
+                t(
+                    "Je comprends que toutes les données de la clé seront effacées",
+                    "I understand that all data on the drive will be erased",
+                ),
             );
             ui.horizontal(|ui| {
                 let can_start = !self.running
@@ -1249,15 +1357,15 @@ impl App {
                     && self.confirm
                     && self.current().is_some();
                 if ui
-                    .add_enabled(can_start, egui::Button::new("Démarrer"))
+                    .add_enabled(can_start, egui::Button::new(t("Démarrer", "Start")))
                     .clicked()
                 {
                     self.asking = true;
                 }
-                if ui.add_enabled(self.running, egui::Button::new("Annuler")).clicked() {
+                if ui.add_enabled(self.running, egui::Button::new(t("Annuler", "Cancel"))).clicked() {
                     self.cancel_job();
                 }
-                if !self.admin && !self.helper_ready && ui.button("Donner les droits").clicked() {
+                if !self.admin && !self.helper_ready && ui.button(t("Donner les droits", "Grant rights")).clicked() {
                     self.helper_spawned = false;
                     if let Err(e) = self.spawn_helper() {
                         self.message = e.clone();
@@ -1276,7 +1384,7 @@ impl App {
     fn ui_log(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(egui::RichText::new("JOURNAL").small().strong());
+            ui.label(egui::RichText::new(t("JOURNAL", "LOG")).small().strong());
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .max_height(200.0)
@@ -1295,13 +1403,13 @@ impl App {
         let mut close = false;
         let mut chosen: Option<String> = None;
         let mut goto: Option<PathBuf> = None;
-        egui::Window::new("Choisir une image")
+        egui::Window::new(t("Choisir une image", "Choose an image"))
             .collapsible(false)
             .resizable(true)
             .default_size([640.0, 420.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("⬆ Dossier parent").clicked() {
+                    if ui.button(t("⬆ Dossier parent", "⬆ Parent folder")).clicked() {
                         goto = picker.path.parent().map(|p| p.to_path_buf());
                     }
                     ui.label(
@@ -1327,7 +1435,7 @@ impl App {
                     }
                 });
                 ui.separator();
-                if ui.button("Fermer").clicked() {
+                if ui.button(t("Fermer", "Close")).clicked() {
                     close = true;
                 }
             });
@@ -1350,7 +1458,7 @@ impl App {
         }
         let detail = match self.current() {
             Some(d) => format!(
-                "{} ({}, {})\nToutes les données de cette clé seront perdues.",
+                "{} ({}, {})\nAll data on this drive will be lost.",
                 d.id,
                 d.model,
                 human_size(d.size)
@@ -1359,29 +1467,29 @@ impl App {
         };
         let mut go = false;
         let mut stop = false;
-        egui::Window::new("Confirmer")
+        egui::Window::new(t("Confirmer", "Confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("Effacer cette clé ?").strong());
+                ui.label(egui::RichText::new(t("Effacer cette clé ?", "Erase this drive?")).strong());
                 ui.label(detail);
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new(
-                        "Une demande de mot de passe va apparaître. Si elle n'apparaît pas, \
-                         BootMyUSB ouvre un terminal pour sudo.",
-                    )
+                    egui::RichText::new(t(
+                        "L'écriture se fait avec l'assistant administrateur.",
+                        "The write runs with the admin helper.",
+                    ))
                     .small()
                     .weak(),
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Annuler").clicked() {
+                    if ui.button(t("Annuler", "Cancel")).clicked() {
                         stop = true;
                     }
                     if ui
-                        .add(egui::Button::new(egui::RichText::new("Effacer").strong()))
+                        .add(egui::Button::new(egui::RichText::new(t("Effacer", "Erase")).strong()))
                         .clicked()
                     {
                         go = true;
@@ -1403,7 +1511,7 @@ fn worker_main(spec_path: &str) -> i32 {
     let text = match std::fs::read_to_string(spec_path) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("Tâche illisible : {}", e);
+            eprintln!("{}", tf(format!("Tâche illisible : {}", e), format!("Cannot read the task: {}", e)));
             return 2;
         }
     };
@@ -1414,6 +1522,11 @@ fn worker_main(spec_path: &str) -> i32 {
             return 2;
         }
     };
+    i18n::set(if spec.lang == "fr" {
+        i18n::Lang::Fr
+    } else {
+        i18n::Lang::En
+    });
     let ctx = Ctx::to_file(spec.events.clone(), spec.cancel.clone());
     // One writer at a time: a second helper stops at once.
     let lock = spec.events.with_extension("lock");
@@ -1423,7 +1536,10 @@ fn worker_main(spec_path: &str) -> i32 {
         .open(&lock)
         .is_err()
     {
-        ctx.log("Une autre écriture est déjà en cours. Arrêt.");
+        ctx.log(t(
+            "Une autre écriture est déjà en cours. Arrêt.",
+            "Another write is already running. Stopping.",
+        ));
         return 3;
     }
     let result = run_job(&spec, &ctx);
@@ -1454,7 +1570,7 @@ fn helper_main(dir: &str) -> i32 {
     let pid = dir.join("helper.pid");
     let _ = std::fs::remove_file(dir.join("helper-stop"));
     if std::fs::write(&pid, std::process::id().to_string()).is_err() {
-        eprintln!("Impossible d'écrire {}", pid.display());
+        eprintln!("{}", tf(format!("Impossible d'écrire {}", pid.display()), format!("Cannot write {}", pid.display())));
         return 2;
     }
     let mut last_work = Instant::now();
@@ -1510,8 +1626,20 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("BootMyUSB {} - crée des clés USB amorçables.", VERSION);
-        println!("Usage : bootmyusb [--screenshot fichier.ppm]");
+        println!(
+            "{}",
+            tf(
+                format!("BootMyUSB {} - crée des clés USB amorçables.", VERSION),
+                format!("BootMyUSB {} - create bootable USB drives.", VERSION),
+            )
+        );
+        println!(
+            "{}",
+            t(
+                "Usage : bootmyusb [--screenshot fichier.ppm]",
+                "Usage: bootmyusb [--screenshot file.ppm]",
+            )
+        );
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--hash") {
@@ -1580,10 +1708,10 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(human_size(0), "0 o");
-        assert_eq!(human_size(1023), "1023 o");
-        assert_eq!(human_size(1024), "1.0 Kio");
-        assert_eq!(human_size(16 * 1024 * 1024 * 1024), "16.0 Gio");
+        assert_eq!(human_size(0), format!("0 {}", t("o", "B")));
+        assert_eq!(human_size(1023), format!("1023 {}", t("o", "B")));
+        assert_eq!(human_size(1024), format!("1.0 {}", t("Kio", "KiB")));
+        assert_eq!(human_size(16 * 1024 * 1024 * 1024), format!("16.0 {}", t("Gio", "GiB")));
     }
 
     #[test]
@@ -1599,10 +1727,12 @@ mod tests {
             badblocks: false,
             events: PathBuf::from("/tmp/e.log"),
             cancel: PathBuf::from("/tmp/c"),
+            lang: "fr".into(),
         };
         let back = JobSpec::decode(&spec.encode()).unwrap();
         assert_eq!(back.device, spec.device);
         assert_eq!(back.fs, spec.fs);
+        assert_eq!(back.lang, spec.lang);
         assert!(back.verify);
         assert!(!back.badblocks);
         assert_eq!(back.events, spec.events);

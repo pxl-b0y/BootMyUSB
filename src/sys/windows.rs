@@ -3,7 +3,7 @@
 //! Not tested on a real Windows machine yet. The commands follow the
 //! documented behaviour of diskpart, PowerShell and raw device paths.
 
-use crate::{run, run_stream, Ctx, Disk, Part};
+use crate::{i18n, run, run_stream, Ctx, Disk, Part};
 use std::fs::{File, OpenOptions};
 
 pub fn sandboxed() -> bool {
@@ -71,7 +71,10 @@ pub fn list_disks() -> Vec<Disk> {
                 let psize: u64 = pf[2].trim().parse().unwrap_or(0);
                 parts.push(Part {
                     path: if letter.is_empty() {
-                        format!("Disque {} partition {}", num, pf[0].trim())
+                        i18n::tf(
+                            format!("Disque {} partition {}", num, pf[0].trim()),
+                            format!("Disk {} partition {}", num, pf[0].trim()),
+                        )
                     } else {
                         format!("{}:", letter)
                     },
@@ -87,7 +90,10 @@ pub fn list_disks() -> Vec<Disk> {
         }
         disks.push(Disk {
             id: num.clone(),
-            name: format!("Disque {} — {}", num, model),
+            name: i18n::tf(
+                format!("Disque {} — {}", num, model),
+                format!("Disk {} — {}", num, model),
+            ),
             model,
             size,
             tran,
@@ -104,29 +110,49 @@ pub fn open_device(dev: &str) -> Result<File, String> {
         .read(true)
         .write(true)
         .open(&path)
-        .map_err(|e| format!("Ouverture de {} impossible : {}", path, e))
+        .map_err(|e| {
+            i18n::tf(
+                format!("Ouverture de {} impossible : {}", path, e),
+                format!("Cannot open {}: {}", path, e),
+            )
+        })
 }
 
 fn diskpart(script: &str, ctx: &Ctx) -> Result<(), String> {
     let dir = std::env::temp_dir();
     let file = dir.join(format!("bootmyusb-{}.txt", std::process::id()));
-    std::fs::write(&file, script).map_err(|e| format!("Écriture du script : {}", e))?;
+    std::fs::write(&file, script).map_err(|e| {
+        i18n::tf(
+            format!("Écriture du script : {}", e),
+            format!("Cannot write the script: {}", e),
+        )
+    })?;
     let path = file.to_string_lossy().to_string();
     let code = run_stream("diskpart", &["/s", &path], ctx);
     let _ = std::fs::remove_file(&file);
     if code != 0 {
-        return Err(format!("diskpart a échoué (code {}).", code));
+        return Err(i18n::tf(
+            format!("diskpart a échoué (code {}).", code),
+            format!("diskpart failed (code {}).", code),
+        ));
     }
     Ok(())
 }
 
 pub fn prepare_target(dev: &str, _image_mode: bool, ctx: &Ctx) -> Result<(), String> {
-    ctx.log("Démontage des volumes avec diskpart.");
+    ctx.log(i18n::t(
+        "Démontage des volumes avec diskpart.",
+        "Unmounting the volumes with diskpart.",
+    ));
     diskpart(&format!("select disk {}\nclean\n", dev), ctx)
 }
 
 pub fn badblocks(_dev: &str, _ctx: &Ctx) -> Result<(), String> {
-    Err("Le test des blocs n'est pas disponible sous Windows.".to_string())
+    Err(i18n::t(
+        "Le test des blocs n'est pas disponible sous Windows.",
+        "The block test is not available on Windows.",
+    )
+    .to_string())
 }
 
 pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Result<(), String> {
@@ -134,8 +160,19 @@ pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Resu
         "FAT32" => "fat32",
         "exFAT" => "exfat",
         "NTFS" => "ntfs",
-        "ext4" => return Err("ext4 n'est pas lisible par Windows.".to_string()),
-        other => return Err(format!("Système de fichiers inconnu : {}", other)),
+        "ext4" => {
+            return Err(i18n::t(
+                "ext4 n'est pas lisible par Windows.",
+                "Windows cannot read ext4.",
+            )
+            .to_string())
+        }
+        other => {
+            return Err(i18n::tf(
+                format!("Système de fichiers inconnu : {}", other),
+                format!("Unknown file system: {}", other),
+            ))
+        }
     };
     let mut script = format!("select disk {}\nclean\n", dev);
     if scheme == "GPT" {
@@ -153,7 +190,10 @@ pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Resu
     script.push_str("assign\n");
     diskpart(&script, ctx)?;
     let _ = run("cmd", &["/C", "echo.", ">", "nul"]);
-    ctx.log(format!("Disque {} formaté en {}.", dev, fs));
+    ctx.log(i18n::tf(
+        format!("Disque {} formaté en {}.", dev, fs),
+        format!("Disk {} formatted as {}.", dev, fs),
+    ));
     Ok(())
 }
 

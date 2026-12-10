@@ -1,19 +1,26 @@
-# Journal des versions
+# Changelog
 
-## 1.0.0 — 10 décembre 2026
+## 1.1.0 — 10 December 2026
 
-Première version publiée.
+- Bilingual interface: English and French. The language follows the system
+  language. English is the default, French is used when the system is French.
+  `BOOTMYUSB_LANG=fr` or `BOOTMYUSB_LANG=en` forces a language.
+- The worker process gets the same language as the window.
+- README in English and in French.
 
-- Fenêtre native (egui/eframe) sous Linux et Windows. Le navigateur ne s'ouvre
-  pas.
-- Détection des clés USB et des cartes SD avec `lsblk` et `blkid`. Le disque
-  système est exclu.
-- Écriture brute d'une image ISO, IMG, RAW ou VHD, avec barre de progression.
-- Vérification après écriture par empreinte SHA-256, calculée sans dépendance.
-- Formatage FAT32, exFAT, NTFS et ext4, table MBR ou GPT, nom du volume.
-- Test des blocs défectueux avec `badblocks` (Linux).
-- Demande du mot de passe une seule fois au lancement. Un assistant root reste
-  actif ensuite et s'arrête avec la fenêtre.
-- Double confirmation avant d'effacer une clé, et journal détaillé.
-- Paquets : deb, rpm, AppImage, Flatpak, archive Linux, zip Windows.
-- Compilation automatique Linux et Windows par GitHub Actions.
+## 1.0.0 — 10 December 2026
+
+First published version.
+
+- Native window (egui/eframe) on Linux and Windows. No browser opens.
+- USB drive and SD card detection with `lsblk` and `blkid`. The system disk is
+  excluded.
+- Raw write of an ISO, IMG, RAW or VHD image, with a progress bar.
+- Check after writing with a SHA-256 hash, computed without any dependency.
+- Formatting: FAT32, exFAT, NTFS and ext4, MBR or GPT table, volume name.
+- Bad block test with `badblocks` (Linux).
+- The password is asked once, at launch. A root helper then stays alive and
+  stops with the window.
+- Double confirmation before erasing a drive, and a detailed log.
+- Packages: deb, rpm, AppImage, Flatpak, Linux archive, Windows zip.
+- Automatic Linux and Windows build with GitHub Actions.

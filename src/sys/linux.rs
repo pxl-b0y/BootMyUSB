@@ -1,6 +1,6 @@
 //! Linux backend for BootMyUSB.
 
-use crate::{Disk, Part, Ctx, run, run_stream};
+use crate::{i18n, Disk, Part, Ctx, run, run_stream};
 use std::fs::{File, OpenOptions};
 use std::path::Path;
 
@@ -185,7 +185,12 @@ pub fn open_device(dev: &str) -> Result<File, String> {
         .read(true)
         .write(true)
         .open(dev)
-        .map_err(|e| format!("Ouverture de {} impossible : {}", dev, e))
+        .map_err(|e| {
+            i18n::tf(
+                format!("Ouverture de {} impossible : {}", dev, e),
+                format!("Cannot open {}: {}", dev, e),
+            )
+        })
 }
 
 struct DiskParts {
@@ -216,42 +221,60 @@ fn mounts_of(dev: &str) -> DiskParts {
 pub fn prepare_target(dev: &str, _image_mode: bool, ctx: &Ctx) -> Result<(), String> {
     let info = mounts_of(dev);
     for mp in &info.mounts {
-        ctx.log(format!("Démontage de {}", mp));
+        ctx.log(i18n::tf(
+            format!("Démontage de {}", mp),
+            format!("Unmounting {}", mp),
+        ));
         let (code, out) = run("umount", &["-l", mp]);
         if code != 0 {
-            ctx.log(format!("umount {} : {}", mp, out.trim()));
+            ctx.log(i18n::tf(
+                format!("umount {} : {}", mp, out.trim()),
+                format!("umount {}: {}", mp, out.trim()),
+            ));
         }
     }
     if !info.mounts.is_empty() {
         std::thread::sleep(std::time::Duration::from_millis(800));
     }
-    ctx.log(format!("Cible prête : {}", dev));
+    ctx.log(i18n::tf(
+        format!("Cible prête : {}", dev),
+        format!("Target ready: {}", dev),
+    ));
     Ok(())
 }
 
 pub fn badblocks(dev: &str, ctx: &Ctx) -> Result<(), String> {
-    ctx.progress(0.0, "Test des blocs en cours");
+    ctx.progress(0.0, i18n::t("Test des blocs en cours", "Testing blocks"));
     let code = run_stream("badblocks", &["-wsv", "-b", "4096", dev], ctx);
     if code != 0 && !ctx.cancelled() {
-        return Err(format!("Le test des blocs a échoué (code {}).", code));
+        return Err(i18n::tf(
+            format!("Le test des blocs a échoué (code {}).", code),
+            format!("The block test failed (code {}).", code),
+        ));
     }
     Ok(())
 }
 
 pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Result<(), String> {
-    ctx.progress(0.05, "Effacement des signatures");
+    ctx.progress(0.05, i18n::t("Effacement des signatures", "Erasing signatures"));
     let code = run_stream("wipefs", &["-a", dev], ctx);
     if code != 0 {
-        return Err("wipefs a échoué.".to_string());
+        return Err(i18n::t("wipefs a échoué.", "wipefs failed.").to_string());
     }
 
-    ctx.progress(0.2, "Création de la table de partitions");
+    ctx.progress(
+        0.2,
+        i18n::t("Création de la table de partitions", "Writing the partition table"),
+    );
     let table = match scheme {
         "GPT" => "gpt",
         _ => "msdos",
     };
     if run_stream("parted", &["-s", dev, "mklabel", table], ctx) != 0 {
-        return Err(format!("Création de la table {} échouée.", scheme));
+        return Err(i18n::tf(
+            format!("Création de la table {} échouée.", scheme),
+            format!("Cannot create the {} table.", scheme),
+        ));
     }
     let _ = run_stream(
         "parted",
@@ -267,16 +290,30 @@ pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Resu
         format!("{}1", dev)
     };
     if !Path::new(&part).exists() {
-        return Err(format!("Partition {} introuvable après création.", part));
+        return Err(i18n::tf(
+            format!("Partition {} introuvable après création.", part),
+            format!("Partition {} not found after creation.", part),
+        ));
     }
 
-    ctx.progress(0.45, &format!("Formatage en {}", fs));
+    ctx.progress(
+        0.45,
+        &i18n::tf(
+            format!("Formatage en {}", fs),
+            format!("Formatting as {}", fs),
+        ),
+    );
     let mut cmd: Vec<String> = match fs {
         "FAT32" => vec!["mkfs.vfat".into(), "-F".into(), "32".into()],
         "exFAT" => vec!["mkfs.exfat".into()],
         "NTFS" => vec!["mkfs.ntfs".into(), "-f".into(), "-q".into()],
         "ext4" => vec!["mkfs.ext4".into(), "-F".into(), "-q".into()],
-        other => return Err(format!("Système de fichiers non pris en charge : {}", other)),
+        other => {
+            return Err(i18n::tf(
+                format!("Système de fichiers non pris en charge : {}", other),
+                format!("File system not supported: {}", other),
+            ))
+        }
     };
     if !label.is_empty() {
         match fs {
@@ -289,10 +326,16 @@ pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Resu
     cmd.push(part.clone());
     let args: Vec<&str> = cmd.iter().map(|s| s.as_str()).collect();
     if run_stream(&args[0], &args[1..], ctx) != 0 {
-        return Err(format!("Formatage {} échoué.", fs));
+        return Err(i18n::tf(
+            format!("Formatage {} échoué.", fs),
+            format!("Formatting as {} failed.", fs),
+        ));
     }
     let _ = run("sync", &[]);
-    ctx.log(format!("{} formaté en {} sur {}.", dev, fs, part));
+    ctx.log(i18n::tf(
+        format!("{} formaté en {} sur {}.", dev, fs, part),
+        format!("{} formatted as {} on {}.", dev, fs, part),
+    ));
     Ok(())
 }
 

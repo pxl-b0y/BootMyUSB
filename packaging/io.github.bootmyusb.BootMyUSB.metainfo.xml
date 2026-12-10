@@ -20,6 +20,9 @@
   <developer_name>BootMyUSB contributors</developer_name>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-10">
+      <p>Interface bilingue : anglais par défaut, français si le système est en français.</p>
+    </release>
     <release version="1.0.0" date="2026-12-10"/>
   </releases>
 </component>

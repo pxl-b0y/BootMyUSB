@@ -1,15 +1,29 @@
 # BootMyUSB
 
-Crée des clés USB amorçables sous Linux et sous Windows.
-Un seul fichier à lancer. Une vraie fenêtre native : le navigateur ne s'ouvre pas.
+[Français](README.fr.md)
 
-![La fenêtre de BootMyUSB](docs/screenshot.png)
+Create bootable USB drives on Linux and Windows.
+One file to run. A real native window: no browser opens.
 
-BootMyUSB est **dérivé de [Rufus](https://github.com/pbatard/rufus)** (GPL-3.0).
-Rufus n'existe que pour Windows. BootMyUSB reprend ses fonctions de base et
-tourne nativement sous Linux, avec le même code sous Windows.
+![The BootMyUSB window](docs/screenshot-en.png)
 
-## Lancer
+BootMyUSB is **derived from [Rufus](https://github.com/pbatard/rufus)** (GPL-3.0).
+Rufus only runs on Windows. BootMyUSB takes its basic features and runs
+natively on Linux, with the same code on Windows.
+
+## Language
+
+The interface follows the system language. English is the default. French is
+used when the system is in French.
+
+To force a language, set `BOOTMYUSB_LANG`:
+
+```bash
+BOOTMYUSB_LANG=fr ./bootmyusb
+BOOTMYUSB_LANG=en ./bootmyusb
+```
+
+## Run
 
 **Linux**
 
@@ -19,90 +33,87 @@ tourne nativement sous Linux, avec le même code sous Windows.
 
 **Windows**
 
-Double-clique sur `bootmyusb.exe`.
+Double-click `bootmyusb.exe`.
 
-## Les droits administrateur
+## Administrator rights
 
-Écrire sur un disque demande les droits root. La fenêtre reste celle de ton
-compte.
+Writing to a disk needs root rights. The window still runs as your account.
 
-Au lancement, BootMyUSB ouvre un terminal et y lance un assistant avec `sudo`
-(sous Linux) ou avec la demande UAC (sous Windows). Tu tapes ton mot de passe
-une seule fois. L'assistant reste actif ensuite : les écritures suivantes ne
-demandent plus rien.
+At launch, BootMyUSB opens a terminal and starts a helper with `sudo` (Linux)
+or with the UAC prompt (Windows). You type your password once. The helper stays
+alive: later writes ask for nothing.
 
-Le texte sous le titre indique l'état :
+The text under the title shows the state:
 
-- « administrateur » : le programme tourne déjà en root, aucune demande ;
-- « administrateur (assistant prêt) » : le mot de passe est déjà donné ;
-- « droits administrateur demandés au lancement » : tape le mot de passe dans
-  le terminal, ou clique sur « Donner les droits ».
+- "administrator": the program already runs as root, no prompt;
+- "administrator (helper ready)": the password is already given;
+- "administrator rights asked at launch": type the password in the terminal, or
+  click "Grant rights".
 
-Tu peux fermer le terminal après avoir tapé le mot de passe. Pour arrêter
-l'assistant, ferme BootMyUSB. Il s'arrête aussi seul après 15 minutes sans
-travail.
+You can close the terminal after typing the password. To stop the helper, close
+BootMyUSB. It also stops alone after 15 minutes without work.
 
-La progression s'affiche dans la fenêtre et dans le terminal. Si l'assistant
-n'est plus là, la barre le dit : ferme et relance BootMyUSB.
+Progress appears in the window and in the terminal. If the helper is gone, the
+bar says so: close and start BootMyUSB again.
 
-## Installer
+## Install
 
-**Linux, sans mot de passe administrateur**
+**Linux, without an administrator password**
 
 ```bash
 ./install.sh
 ```
 
-Cela copie le programme dans `~/.local/bin`, ajoute une entrée au menu des
-applications et l'icône. Ensuite, lance « BootMyUSB » depuis le menu.
+This copies the program to `~/.local/bin`, adds an application menu entry and
+the icon. Then start "BootMyUSB" from the menu.
 
 **Windows**
 
-Rien à installer. Pose `bootmyusb.exe` où tu veux et lance-le.
+Nothing to install. Put `bootmyusb.exe` where you want and run it.
 
-## Paquets
+## Packages
 
-| Format | Fichier | Installation |
+| Format | File | Install |
 |---|---|---|
-| AppImage | `BootMyUSB-1.0.0-x86_64.AppImage` | `chmod +x` puis double-clic |
-| Debian / Ubuntu | `bootmyusb_1.0.0_amd64.deb` | `sudo apt install ./bootmyusb_1.0.0_amd64.deb` |
-| Fedora / openSUSE | `bootmyusb-1.0.0-1.x86_64.rpm` | `sudo dnf install ./bootmyusb-1.0.0-1.x86_64.rpm` |
-| Flatpak | `BootMyUSB-1.0.0-x86_64.flatpak` | `flatpak install --user ./BootMyUSB-1.0.0-x86_64.flatpak` |
-| Archive Linux | `bootmyusb-1.0.0-linux-x86_64.tar.gz` | décompresse, puis `./install.sh` |
-| Windows | `BootMyUSB-1.0.0-windows-x64.zip` | décompresse, puis `bootmyusb.exe` |
+| AppImage | `BootMyUSB-1.1.0-x86_64.AppImage` | `chmod +x`, then double-click |
+| Debian / Ubuntu | `bootmyusb_1.1.0_amd64.deb` | `sudo apt install ./bootmyusb_1.1.0_amd64.deb` |
+| Fedora / openSUSE | `bootmyusb-1.1.0-1.x86_64.rpm` | `sudo dnf install ./bootmyusb-1.1.0-1.x86_64.rpm` |
+| Flatpak | `BootMyUSB-1.1.0-x86_64.flatpak` | `flatpak install --user ./BootMyUSB-1.1.0-x86_64.flatpak` |
+| Linux archive | `bootmyusb-1.1.0-linux-x86_64.tar.gz` | unpack, then `./install.sh` |
+| Windows | `BootMyUSB-1.1.0-windows-x64.zip` | unpack, then `bootmyusb.exe` |
 
-Les paquets publiés sont compilés sur Ubuntu 26.04 (glibc 2.43). Sur une
-distribution plus ancienne, recompile avec `make deb`, `make rpm` ou
-`make appimage` : les paquets utiliseront alors la glibc de ta machine.
+The published packages are built on Ubuntu 26.04 (glibc 2.43). On an older
+distribution, rebuild with `make deb`, `make rpm` or `make appimage`: the
+packages then use the glibc of your machine.
 
 ### Flatpak
 
 ```bash
-flatpak install --user ./BootMyUSB-1.0.0-x86_64.flatpak
+flatpak install --user ./BootMyUSB-1.1.0-x86_64.flatpak
 flatpak run io.github.bootmyusb.BootMyUSB
 ```
 
-Le bac à sable Flatpak n'a pas les droits root. La fenêtre le dit et le bouton
-« Démarrer » reste grisé. Le Flatpak sert à consulter les clés, choisir une
-image et calculer une empreinte. Pour écrire, prends le `.deb`, le `.rpm` ou
-l'AppImage.
+The Flatpak sandbox has no root rights. The window says so and the "Start"
+button stays grey. The Flatpak is for looking at drives, choosing an image and
+computing a hash. To write, use the `.deb`, the `.rpm` or the AppImage.
 
-## Fonctions
+## Features
 
-- Détection des clés USB et des cartes SD. Le disque système est exclu.
-- Écriture d'une image ISO, IMG, RAW ou VHD en mode brut.
-- Barre de progression pendant l'écriture.
-- Vérification après écriture : SHA-256 de l'image comparé au contenu du disque.
-- Formatage seul : FAT32, exFAT, NTFS, ext4 (ext4 sous Linux seulement),
-  table MBR ou GPT, nom du volume.
-- Test des blocs défectueux avec `badblocks` (Linux seulement, destructif).
-- Journal détaillé de chaque commande.
-- Liste des disques lue sans les droits root ; seule l'écriture les demande.
+- Finds USB drives and SD cards. The system disk is excluded.
+- Writes an ISO, IMG, RAW or VHD image in raw mode.
+- Progress bar during the write.
+- Check after writing: SHA-256 of the image compared with the disk content.
+- Format only: FAT32, exFAT, NTFS, ext4 (ext4 on Linux only), MBR or GPT
+  partition table, volume name.
+- Bad block test with `badblocks` (Linux only, destructive).
+- Detailed log of each command.
+- The drive list is read without root rights; only the write asks for them.
+- Interface in English or French, following the system language.
 
-## Construire soi-même
+## Build it yourself
 
-Il faut Rust stable (<https://rustup.rs>) et, sous Linux, les paquets de
-développement X11, Wayland et OpenGL :
+You need stable Rust (<https://rustup.rs>) and, on Linux, the X11, Wayland and
+OpenGL development packages:
 
 ```bash
 sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev \
@@ -110,77 +121,67 @@ sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev \
 ```
 
 ```bash
-make build           # binaire Linux : target/release/bootmyusb
-make test            # tests unitaires
-make windows         # binaire Windows : target/x86_64-pc-windows-gnu/release/bootmyusb.exe
-make package         # archives dans dist/
-make deb             # dist/bootmyusb_1.0.0_amd64.deb
-make rpm             # dist/bootmyusb-1.0.0-1.x86_64.rpm
-make appimage        # dist/BootMyUSB-1.0.0-x86_64.AppImage
-make flatpak         # dist/BootMyUSB-1.0.0-x86_64.flatpak
-make packages        # les quatre paquets Linux
+make build           # Linux binary: target/release/bootmyusb
+make test            # unit tests
+make windows         # Windows binary: target/x86_64-pc-windows-gnu/release/bootmyusb.exe
+make package         # archives in dist/
+make deb             # dist/bootmyusb_1.1.0_amd64.deb
+make rpm             # dist/bootmyusb-1.1.0-1.x86_64.rpm
+make appimage        # dist/BootMyUSB-1.1.0-x86_64.AppImage
+make flatpak         # dist/BootMyUSB-1.1.0-x86_64.flatpak
+make packages        # the four Linux packages
 ```
 
-La cible `windows` demande le lien MinGW :
+The `windows` target needs the MinGW linker:
 `sudo apt install gcc-mingw-w64-x86-64`.
 
-Les cibles `rpm` et `flatpak` demandent `rpm` et `flatpak-builder`.
+The `rpm` and `flatpak` targets need `rpm` and `flatpak-builder`.
 
-## Structure du dépôt
+## Repository layout
 
 ```
-src/main.rs            programme : interface, écriture, vérification, assistant root
-src/sys/linux.rs       disques, montage, formatage, badblocks, droits
-src/sys/windows.rs     disques, formatage, UAC
-packaging/             scripts deb, rpm, AppImage, Flatpak et ressources
-docs/                  capture d'écran
-install.sh             installation dans ~/.local, sans root
-.github/workflows/     compilation automatique Linux et Windows
+src/main.rs            program: interface, writing, checking, root helper
+src/i18n.rs            language detection, English and French texts
+src/sys/linux.rs       drives, mounting, formatting, badblocks, rights
+src/sys/windows.rs     drives, formatting, UAC
+packaging/             deb, rpm, AppImage and Flatpak scripts and resources
+docs/                  screenshot
+install.sh             install into ~/.local, without root
+.github/workflows/     automatic Linux and Windows build
 ```
 
-## Sécurité
+## Safety
 
-- Le disque qui porte `/` n'apparaît jamais dans la liste.
-- Rien n'est écrit sans la case de confirmation cochée, puis une seconde
-  confirmation avec le nom et la taille du disque.
-- Les partitions de la clé sont démontées avant l'écriture.
-- L'écriture se fait dans un processus séparé, lancé par `sudo` ou UAC.
-- Un verrou empêche deux écritures en même temps sur la même clé.
+- The disk that holds `/` never appears in the list.
+- Nothing is written until the confirmation box is ticked, then a second
+  confirmation with the drive name and size.
+- The drive partitions are unmounted before writing.
+- The write runs in a separate process, started with `sudo` or UAC.
+- A lock stops two writes at the same time on the same drive.
 
-## Limites
+## Limits
 
-- Pas de clé Windows 11 sans TPM, pas de Windows To Go.
-- Pas de téléchargement d'ISO Microsoft.
-- Pas de partition persistante Linux, pas d'image VHD/FFU en sortie.
-- Les images `.gz`, `.xz` ou `.zip` ne sont pas décompressées à la volée.
-- Écriture en mode brut uniquement : le chargeur d'amorçage n'est pas modifié.
-- Windows : le programme se compile, mais l'écriture et le formatage n'ont pas
-  encore été essayés sur une vraie machine Windows.
+- No Windows 11 drive without TPM, no Windows To Go.
+- No download of Microsoft ISO files.
+- No Linux persistent partition, no VHD/FFU image as output.
+- `.gz`, `.xz` and `.zip` images are not unpacked on the fly.
+- Raw write only: the boot loader is not changed.
+- Windows: the program builds, but writing and formatting have not been tried
+  on a real Windows machine yet.
 
-## État des tests
+## Test state
 
-Testé sur Ubuntu 26.04 : détection des clés, écriture d'une ISO Windows 10,
-démarrage du PC sur la clé, formatage, deb, rpm, AppImage et Flatpak.
-Les tests unitaires couvrent la signature SHA-256 et la lecture des tâches.
+Tested on Ubuntu 26.04: drive detection, writing a Windows 10 ISO, booting the
+PC from the drive, formatting, deb, rpm, AppImage and Flatpak.
+The unit tests cover the SHA-256 implementation and task file reading.
 
-## Contribuer
+## Contributing
 
-Les rapports de bogues et les propositions sont bienvenus. Lis
-[CONTRIBUTING.md](CONTRIBUTING.md) avant d'envoyer une modification.
+Bug reports and proposals are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+before you send a change.
 
-## Licence
+## License
 
-GPL-3.0-or-later, comme Rufus. Voir [LICENSE](LICENSE).
+GPL-3.0-or-later, like Rufus. See [LICENSE](LICENSE).
 
-BootMyUSB n'est pas un projet officiel de Rufus et n'est pas lié à son auteur.
-
----
-
-## English summary
-
-BootMyUSB writes ISO, IMG, RAW and VHD images to USB drives, checks the copy
-with SHA-256, and formats drives as FAT32, exFAT, NTFS or ext4. It is a
-single-binary native GUI for Linux and Windows, derived from Rufus.
-
-Build with `cargo build --release`. Packages: see `make packages`.
-License: GPL-3.0-or-later.
+BootMyUSB is not an official Rufus project and is not linked to its author.
