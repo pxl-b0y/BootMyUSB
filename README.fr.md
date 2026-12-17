@@ -7,9 +7,13 @@ Un seul fichier à lancer. Une vraie fenêtre native : le navigateur ne s'ouvre 
 
 ![La fenêtre de BootMyUSB](docs/screenshot.png)
 
-BootMyUSB est **dérivé de [Rufus](https://github.com/pbatard/rufus)** (GPL-3.0).
-Rufus n'existe que pour Windows. BootMyUSB reprend ses fonctions de base et
-tourne nativement sous Linux, avec le même code sous Windows.
+BootMyUSB est **inspiré de [Rufus](https://github.com/pbatard/rufus)**.
+Rufus n'existe que pour Windows. BootMyUSB reprend son idée de base et tourne
+nativement sous Linux, avec le même code sous Windows.
+
+BootMyUSB est un code indépendant : il ne partage aucun code avec Rufus. Les
+deux sont des logiciels libres sous licence GPL-3.0-or-later. BootMyUSB n'est
+pas un projet officiel de Rufus et n'est pas lié à son auteur.
 
 ## Langue
 
@@ -38,26 +42,32 @@ Double-clique sur `bootmyusb.exe`.
 ## Les droits administrateur
 
 Écrire sur un disque demande les droits root. La fenêtre reste celle de ton
-compte.
+compte. Le mot de passe n'est jamais demandé au lancement. Il est demandé pour
+chaque écriture :
 
-Au lancement, BootMyUSB ouvre un terminal et y lance un assistant avec `sudo`
-(sous Linux) ou avec la demande UAC (sous Windows). Tu tapes ton mot de passe
-une seule fois. L'assistant reste actif ensuite : les écritures suivantes ne
-demandent plus rien.
+- Linux : `pkexec` ouvre la fenêtre de mot de passe du système (polkit) ;
+- Windows : la fenêtre UAC s'ouvre.
+
+Le processus d'écriture démarre, écrit, vérifie et s'arrête. Aucun processus
+root ne reste actif après l'écriture. Les actions en lecture seule (liste des
+clés, empreinte) ne demandent pas de mot de passe.
 
 Le texte sous le titre indique l'état :
 
 - « administrateur » : le programme tourne déjà en root, aucune demande ;
-- « administrateur (assistant prêt) » : le mot de passe est déjà donné ;
-- « droits administrateur demandés au lancement » : tape le mot de passe dans
-  le terminal, ou clique sur « Donner les droits ».
+- « droits administrateur demandés à l'écriture » : le mot de passe sera
+  demandé au clic sur « Démarrer ».
 
-Tu peux fermer le terminal après avoir tapé le mot de passe. Pour arrêter
-l'assistant, ferme BootMyUSB. Il s'arrête aussi seul après 15 minutes sans
-travail.
+La progression s'affiche dans la fenêtre. Si tu annules la fenêtre de mot de
+passe, la fenêtre le dit. Fermer la fenêtre pendant une écriture arrête
+l'écriture.
 
-La progression s'affiche dans la fenêtre et dans le terminal. Si l'assistant
-n'est plus là, la barre le dit : ferme et relance BootMyUSB.
+## Journal
+
+Chaque écriture est enregistrée dans un fichier journal, avec la date et
+l'heure sur chaque ligne. La fenêtre montre le chemin en bas du cadre Journal.
+Sous Linux, le fichier est `~/.cache/bootmyusb/bootmyusb.log`. Quand il dépasse
+2 Mo, il devient `bootmyusb.log.1`.
 
 ## Installer
 
@@ -78,12 +88,12 @@ Rien à installer. Pose `bootmyusb.exe` où tu veux et lance-le.
 
 | Format | Fichier | Installation |
 |---|---|---|
-| AppImage | `BootMyUSB-1.1.0-x86_64.AppImage` | `chmod +x` puis double-clic |
-| Debian / Ubuntu | `bootmyusb_1.1.0_amd64.deb` | `sudo apt install ./bootmyusb_1.1.0_amd64.deb` |
-| Fedora / openSUSE | `bootmyusb-1.1.0-1.x86_64.rpm` | `sudo dnf install ./bootmyusb-1.1.0-1.x86_64.rpm` |
-| Flatpak | `BootMyUSB-1.1.0-x86_64.flatpak` | `flatpak install --user ./BootMyUSB-1.1.0-x86_64.flatpak` |
-| Archive Linux | `bootmyusb-1.1.0-linux-x86_64.tar.gz` | décompresse, puis `./install.sh` |
-| Windows | `BootMyUSB-1.1.0-windows-x64.zip` | décompresse, puis `bootmyusb.exe` |
+| AppImage | `BootMyUSB-1.2.0-x86_64.AppImage` | `chmod +x` puis double-clic |
+| Debian / Ubuntu | `bootmyusb_1.2.0_amd64.deb` | `sudo apt install ./bootmyusb_1.2.0_amd64.deb` |
+| Fedora / openSUSE | `bootmyusb-1.2.0-1.x86_64.rpm` | `sudo dnf install ./bootmyusb-1.2.0-1.x86_64.rpm` |
+| Flatpak | `BootMyUSB-1.2.0-x86_64.flatpak` | `flatpak install --user ./BootMyUSB-1.2.0-x86_64.flatpak` |
+| Archive Linux | `bootmyusb-1.2.0-linux-x86_64.tar.gz` | décompresse, puis `./install.sh` |
+| Windows | `BootMyUSB-1.2.0-windows-x64.zip` | décompresse, puis `bootmyusb.exe` |
 
 Les paquets publiés sont compilés sur Ubuntu 26.04 (glibc 2.43). Sur une
 distribution plus ancienne, recompile avec `make deb`, `make rpm` ou
@@ -92,7 +102,7 @@ distribution plus ancienne, recompile avec `make deb`, `make rpm` ou
 ### Flatpak
 
 ```bash
-flatpak install --user ./BootMyUSB-1.1.0-x86_64.flatpak
+flatpak install --user ./BootMyUSB-1.2.0-x86_64.flatpak
 flatpak run io.github.bootmyusb.BootMyUSB
 ```
 
@@ -110,9 +120,27 @@ l'AppImage.
 - Formatage seul : FAT32, exFAT, NTFS, ext4 (ext4 sous Linux seulement),
   table MBR ou GPT, nom du volume.
 - Test des blocs défectueux avec `badblocks` (Linux seulement, destructif).
-- Journal détaillé de chaque commande.
+- Journal détaillé de chaque commande, enregistré dans un fichier journal.
 - Liste des disques lue sans les droits root ; seule l'écriture les demande.
 - Interface en anglais ou en français, selon la langue du système.
+
+## Comparer
+
+Vue simple, d'après la documentation de chaque projet (décembre 2026) :
+
+| | BootMyUSB | [balenaEtcher](https://etcher.io) | [Ventoy](https://www.ventoy.net) |
+|---|---|---|---|
+| Écrit une ISO/IMG sur une clé USB | Oui, en mode brut | Oui, en mode brut | Non : copie les fichiers ISO sur une clé Ventoy |
+| Plusieurs ISO sur une même clé | Non | Non | Oui |
+| Formate en FAT32, exFAT, NTFS, ext4 | Oui | Non | Non |
+| Vérifie après écriture (SHA-256) | Oui | Oui | Non |
+| Partition persistante Linux | Non | Non | Oui |
+| Clé d'installation Windows sans TPM | Non (prévu) | Non | Non |
+| Interface | Fenêtre native (Rust) | Application Electron | Ventoy2Disk |
+| Linux | Oui | Oui | Oui |
+| Windows | Se compile, pas essayé sur une vraie machine | Oui | Oui |
+| macOS | Non | Oui | Non |
+| Licence | GPL-3.0-or-later | Apache-2.0 | GPL-3.0 |
 
 ## Construire soi-même
 
@@ -129,10 +157,10 @@ make build           # binaire Linux : target/release/bootmyusb
 make test            # tests unitaires
 make windows         # binaire Windows : target/x86_64-pc-windows-gnu/release/bootmyusb.exe
 make package         # archives dans dist/
-make deb             # dist/bootmyusb_1.1.0_amd64.deb
-make rpm             # dist/bootmyusb-1.1.0-1.x86_64.rpm
-make appimage        # dist/BootMyUSB-1.1.0-x86_64.AppImage
-make flatpak         # dist/BootMyUSB-1.1.0-x86_64.flatpak
+make deb             # dist/bootmyusb_1.2.0_amd64.deb
+make rpm             # dist/bootmyusb-1.2.0-1.x86_64.rpm
+make appimage        # dist/BootMyUSB-1.2.0-x86_64.AppImage
+make flatpak         # dist/BootMyUSB-1.2.0-x86_64.flatpak
 make packages        # les quatre paquets Linux
 ```
 
@@ -144,7 +172,7 @@ Les cibles `rpm` et `flatpak` demandent `rpm` et `flatpak-builder`.
 ## Structure du dépôt
 
 ```
-src/main.rs            programme : interface, écriture, vérification, assistant root
+src/main.rs            programme : interface, écriture, vérification, journal, worker
 src/i18n.rs            détection de la langue, textes anglais et français
 src/sys/linux.rs       disques, montage, formatage, badblocks, droits
 src/sys/windows.rs     disques, formatage, UAC
@@ -159,9 +187,13 @@ install.sh             installation dans ~/.local, sans root
 - Le disque qui porte `/` n'apparaît jamais dans la liste.
 - Rien n'est écrit sans la case de confirmation cochée, puis une seconde
   confirmation avec le nom et la taille du disque.
+- La taille et le numéro de série du disque sont revérifiés juste avant
+  l'écriture. Si la clé a changé, l'écriture est annulée.
 - Les partitions de la clé sont démontées avant l'écriture.
-- L'écriture se fait dans un processus séparé, lancé par `sudo` ou UAC.
+- Le mot de passe est demandé pour chaque écriture (`pkexec` sous Linux,
+  UAC sous Windows).
 - Un verrou empêche deux écritures en même temps sur la même clé.
+- Le fichier journal garde une trace datée de chaque écriture.
 
 ## Limites
 
@@ -177,7 +209,8 @@ install.sh             installation dans ~/.local, sans root
 
 Testé sur Ubuntu 26.04 : détection des clés, écriture d'une ISO Windows 10,
 démarrage du PC sur la clé, formatage, deb, rpm, AppImage et Flatpak.
-Les tests unitaires couvrent la signature SHA-256 et la lecture des tâches.
+Les tests unitaires couvrent SHA-256, la lecture des tâches, les dates et le
+journal.
 
 ## Contribuer
 
@@ -186,6 +219,7 @@ Les rapports de bogues et les propositions sont bienvenus. Lis
 
 ## Licence
 
-GPL-3.0-or-later, comme Rufus. Voir [LICENSE](LICENSE).
+GPL-3.0-or-later. Voir [LICENSE](LICENSE).
 
-BootMyUSB n'est pas un projet officiel de Rufus et n'est pas lié à son auteur.
+C'est la même licence que Rufus. BootMyUSB n'utilise que son propre code et les
+bibliothèques Rust listées dans `Cargo.lock`.

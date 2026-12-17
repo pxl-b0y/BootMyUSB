@@ -2,13 +2,15 @@
 
 //! BootMyUSB - create bootable USB drives.
 //!
-//! Derived from Rufus (https://github.com/pbatard/rufus, GPL-3.0).
+//! Inspired by Rufus (https://github.com/pbatard/rufus, GPL-3.0).
+//! BootMyUSB is an independent code base and shares no code with Rufus.
 //! Licence: GPL-3.0-or-later.
 //!
 //! The graphical window is native (egui). Writing and formatting need root:
-//! the window starts a small worker (`--worker`) through pkexec under Linux,
-//! or through UAC under Windows. The worker writes its progress to a temp
-//! file, so no terminal or browser is needed.
+//! each write starts a small worker (`--worker`) through pkexec under Linux,
+//! or through UAC under Windows. No root process stays alive between writes.
+//! The worker writes its progress to a temp file and its log to a log file,
+//! so no terminal or browser is needed.
 
 use eframe::egui;
 use std::fs::File;
@@ -23,7 +25,7 @@ use std::time::Instant;
 
 use i18n::{t, tf};
 
-const VERSION: &str = "1.1.0";
+const VERSION: &str = "1.2.0";
 const CHUNK: usize = 4 * 1024 * 1024;
 
 mod i18n;
@@ -71,6 +73,7 @@ pub struct Ctx {
     sink: Sink,
     cancel: Arc<AtomicBool>,
     cancel_path: Option<PathBuf>,
+    log_file: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -79,6 +82,7 @@ impl Ctx {
             sink: Sink::None,
             cancel: Arc::new(AtomicBool::new(false)),
             cancel_path: None,
+            log_file: None,
         }
     }
 
@@ -87,6 +91,7 @@ impl Ctx {
             sink: Sink::File(path),
             cancel: Arc::new(AtomicBool::new(false)),
             cancel_path: Some(cancel),
+            log_file: None,
         }
     }
 
@@ -95,11 +100,23 @@ impl Ctx {
             sink: Sink::Chan(tx),
             cancel: Arc::new(AtomicBool::new(false)),
             cancel_path: None,
+            log_file: None,
         }
+    }
+
+    /// Also writes every log line to this file.
+    pub fn with_log(mut self, path: PathBuf) -> Ctx {
+        if !path.as_os_str().is_empty() {
+            self.log_file = Some(path);
+        }
+        self
     }
 
     pub fn log(&self, msg: impl Into<String>) {
         let line = msg.into();
+        if let Some(path) = &self.log_file {
+            write_log(path, &line);
+        }
         match &self.sink {
             Sink::None => {}
             Sink::Chan(tx) => {
@@ -150,6 +167,51 @@ fn one_line(s: &str) -> String {
     s.replace('\n', " ").replace('\t', " ")
 }
 
+/// UTC date "YYYY-MM-DD HH:MM:SSZ", without any dependency.
+pub fn stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}Z",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// Days since 1970-01-01 to (year, month, day).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Appends one timestamped line to the log file.
+pub fn write_log(path: &Path, line: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{} {}", stamp(), one_line(line));
+    }
+}
+
 // ------------------------------------------------------------- job spec
 
 #[derive(Clone)]
@@ -166,12 +228,17 @@ pub struct JobSpec {
     pub cancel: PathBuf,
     /// "fr" or "en": the worker speaks the language of the window.
     pub lang: String,
+    /// Disk identity, checked again by the worker before any write.
+    pub serial: String,
+    pub size: u64,
+    /// File that receives the timestamped log of every write.
+    pub log: PathBuf,
 }
 
 impl JobSpec {
     fn encode(&self) -> String {
         format!(
-            "mode\t{}\ndevice\t{}\nimage\t{}\nfs\t{}\nlabel\t{}\nscheme\t{}\nverify\t{}\nbadblocks\t{}\nevents\t{}\ncancel\t{}\nlang\t{}\n",
+            "mode\t{}\ndevice\t{}\nimage\t{}\nfs\t{}\nlabel\t{}\nscheme\t{}\nverify\t{}\nbadblocks\t{}\nevents\t{}\ncancel\t{}\nlang\t{}\nserial\t{}\nsize\t{}\nlog\t{}\n",
             self.mode,
             self.device,
             self.image,
@@ -182,7 +249,10 @@ impl JobSpec {
             self.badblocks as u8,
             self.events.display(),
             self.cancel.display(),
-            self.lang
+            self.lang,
+            self.serial,
+            self.size,
+            self.log.display()
         )
     }
 
@@ -209,6 +279,9 @@ impl JobSpec {
             events: PathBuf::from(get("events")),
             cancel: PathBuf::from(get("cancel")),
             lang: get("lang"),
+            serial: get("serial"),
+            size: get("size").parse().unwrap_or(0),
+            log: PathBuf::from(get("log")),
         })
     }
 }
@@ -222,6 +295,12 @@ fn run_job(spec: &JobSpec, ctx: &Ctx) -> Result<(), String> {
     ctx.log(tf(
         format!("=== {} sur {} ===", action, spec.device),
         format!("=== {} on {} ===", action, spec.device),
+    ));
+    // The disk may have changed since the window scanned it.
+    sys::check_target(&spec.device, &spec.serial, spec.size)?;
+    ctx.log(t(
+        "Cible vérifiée : taille et numéro de série identiques.",
+        "Target checked: same size and serial number.",
     ));
     sys::prepare_target(&spec.device, spec.mode == "image", ctx)?;
     if spec.badblocks {
@@ -240,8 +319,8 @@ fn run_job(spec: &JobSpec, ctx: &Ctx) -> Result<(), String> {
 
 // ---------------------------------------------------------------- helpers
 
-/// Folder where the window and the helper exchange state. Not /tmp: the
-/// helper runs as root and must see the same files.
+/// Folder where the window and the worker exchange state. Not /tmp: the
+/// worker runs as root and must see the same files.
 fn state_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -255,12 +334,8 @@ fn state_dir() -> PathBuf {
     }
 }
 
-/// Single quotes for a shell command line.
-fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 /// Looks for a program in PATH.
+#[cfg(target_os = "linux")]
 fn which(prog: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).any(|p| p.join(prog).is_file()))
@@ -290,7 +365,10 @@ pub fn human_size(n: u64) -> String {
 
 pub fn run(cmd: &str, args: &[&str]) -> (i32, String) {
     let (prog, full) = sys::command(cmd, args);
-    match Command::new(&prog).args(&full).output() {
+    let mut c = Command::new(&prog);
+    c.args(&full);
+    sys::hide_window(&mut c);
+    match c.output() {
         Ok(o) => {
             let mut text = String::from_utf8_lossy(&o.stdout).to_string();
             text.push_str(&String::from_utf8_lossy(&o.stderr));
@@ -303,11 +381,12 @@ pub fn run(cmd: &str, args: &[&str]) -> (i32, String) {
 pub fn run_stream(cmd: &str, args: &[&str], ctx: &Ctx) -> i32 {
     let (prog, full) = sys::command(cmd, args);
     ctx.log(format!("$ {} {}", prog, full.join(" ")));
-    let child = Command::new(&prog)
-        .args(&full)
+    let mut c = Command::new(&prog);
+    c.args(&full)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn();
+        .stderr(std::process::Stdio::piped());
+    sys::hide_window(&mut c);
+    let child = c.spawn();
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
@@ -336,6 +415,7 @@ pub fn run_stream(cmd: &str, args: &[&str], ctx: &Ctx) -> i32 {
                 sink,
                 cancel,
                 cancel_path,
+                log_file: None,
             };
             for line in BufReader::new(r).lines().map_while(Result::ok) {
                 if !line.trim().is_empty() {
@@ -699,16 +779,14 @@ struct App {
     progress: f32,
     message: String,
     running: bool,
-    dir: PathBuf,
     events: PathBuf,
     cancel: PathBuf,
-    helper: PathBuf,
+    log_file: PathBuf,
+    child: Option<std::process::Child>,
     read_pos: u64,
     started: Instant,
     last_event: Instant,
     local: bool,
-    helper_ready: bool,
-    helper_spawned: bool,
     admin: bool,
     sandbox: bool,
     picker: Option<Picker>,
@@ -725,11 +803,16 @@ const SCHEMES: [&str; 2] = ["MBR", "GPT"];
 
 impl App {
     fn new(shot: Option<PathBuf>) -> App {
-        let stamp = std::time::SystemTime::now()
+        let tag = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
         let dir = state_dir();
+        let log_file = dir.join("bootmyusb.log");
+        // Keep the previous log when it gets big.
+        if std::fs::metadata(&log_file).map(|m| m.len() > 2 * 1024 * 1024).unwrap_or(false) {
+            let _ = std::fs::rename(&log_file, dir.join("bootmyusb.log.1"));
+        }
         let mut app = App {
             disks: Vec::new(),
             sel: 0,
@@ -741,27 +824,19 @@ impl App {
             verify: false,
             badblocks: false,
             confirm: false,
-            log: vec![
-                t("BootMyUSB prêt.", "BootMyUSB ready.").to_string(),
-                tf(
-                    format!("Fichiers d'état : {}", dir.display()),
-                    format!("State files: {}", dir.display()),
-                ),
-            ],
+            log: Vec::new(),
             progress: 0.0,
             message: t("Prêt", "Ready").to_string(),
             running: false,
-            events: dir.join(format!("q-{}-events.log", stamp)),
-            cancel: dir.join(format!("q-{}-cancel", stamp)),
-            helper: dir.join("helper.pid"),
+            events: dir.join(format!("q-{}-events.log", tag)),
+            cancel: dir.join(format!("q-{}-cancel", tag)),
+            log_file,
+            child: None,
             read_pos: 0,
             started: Instant::now(),
             last_event: Instant::now(),
             local: false,
-            helper_ready: false,
-            helper_spawned: false,
             admin: sys::is_admin(),
-            dir,
             sandbox: sys::sandboxed(),
             picker: None,
             asking: false,
@@ -771,8 +846,20 @@ impl App {
             shot_requested: false,
             frames: 0,
         };
+        app.add_log(tf(
+            format!("=== BootMyUSB {} ===", VERSION),
+            format!("=== BootMyUSB {} ===", VERSION),
+        ));
+        app.add_log(t("BootMyUSB prêt.", "BootMyUSB ready.").to_string());
         app.scan();
         app
+    }
+
+    /// Adds a line to the window log and to the log file.
+    fn add_log(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        write_log(&self.log_file, &line);
+        self.log.push(line);
     }
 
     fn scan(&mut self) {
@@ -794,11 +881,10 @@ impl App {
                     .unwrap_or(0);
                 self.scan_rx = None;
                 self.scanning = false;
-                self.log
-                    .push(tf(
-                        format!("Détection : {} périphérique(s).", self.disks.len()),
-                        format!("Found {} device(s).", self.disks.len()),
-                    ));
+                self.add_log(tf(
+                    format!("Détection : {} périphérique(s).", self.disks.len()),
+                    format!("Found {} device(s).", self.disks.len()),
+                ));
             }
         }
     }
@@ -813,7 +899,7 @@ impl App {
         let _ = std::fs::remove_file(&self.events);
         let _ = std::fs::remove_file(self.events.with_extension("lock"));
         std::fs::write(&self.events, b"").map_err(|e| e.to_string())?;
-        // Write the task in one go, so the helper never reads half a file.
+        // Write the task in one go, so the worker never reads half a file.
         let tmp = spec_path.with_extension("tmp");
         std::fs::write(&tmp, spec.encode())
             .map_err(|e| tf(format!("Impossible d'écrire la tâche : {}", e), format!("Cannot write the task: {}", e)))?;
@@ -836,124 +922,68 @@ impl App {
         Ok(())
     }
 
-    /// Asks for the password once, then keeps a root helper alive.
-    fn spawn_helper(&mut self) -> Result<(), String> {
+    /// Asks for administrator rights for this write only (pkexec or UAC).
+    fn spawn_elevated(&mut self, spec_path: &Path) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let dir = self.dir.display().to_string();
+        let exe_s = exe.display().to_string();
+        let spec_s = spec_path.display().to_string();
+        self.last_event = Instant::now();
         #[cfg(target_os = "linux")]
         {
-            // setsid: the helper survives when the terminal is closed.
-            let detach = if which("setsid") { "setsid " } else { "" };
-            let cmdline = format!(
-                "sudo {}{} --helper '{}'; echo '{}'; read -r",
-                detach,
-                quote(&exe.display().to_string()),
-                quote(&dir),
-                t(
-                    "Assistant pret. Tu peux fermer cette fenetre. ",
-                    "Helper ready. You can close this window. "
+            if !which("pkexec") {
+                return Err(t(
+                    "pkexec est introuvable. Installe polkit (paquet pkexec).",
+                    "pkexec not found. Install polkit (pkexec package).",
                 )
-            );
-            let terminals: [(&str, &str); 4] = [
-                ("ptyxis", "--"),
-                ("gnome-terminal", "--"),
-                ("x-terminal-emulator", "-e"),
-                ("konsole", "-e"),
-            ];
-            for (prog, sep) in terminals {
-                if !which(prog) {
-                    continue;
-                }
-                if Command::new(prog)
-                    .arg(sep)
-                    .arg("bash")
-                    .arg("-lc")
-                    .arg(&cmdline)
-                    .spawn()
-                    .is_ok()
-                {
-                    self.helper_spawned = true;
-                    self.last_event = Instant::now();
-                    self.message = t(
-                        "Mot de passe demandé dans le terminal",
-                        "Password asked in the terminal",
-                    )
-                    .to_string();
-                    self.log.push(
-                        tf(
-                            "Terminal ouvert : tape ton mot de passe une seule fois.",
-                            "Terminal opened: type your password once.",
-                        ),
-                    );
-                    return Ok(());
-                }
+                .to_string());
             }
-            Err(t(
-                "Aucun terminal trouvé pour la demande de mot de passe.",
-                "No terminal found for the password request.",
+            let child = Command::new("pkexec")
+                .arg(&exe_s)
+                .arg("--worker")
+                .arg(&spec_s)
+                .spawn()
+                .map_err(|e| tf(format!("pkexec : {}", e), format!("pkexec: {}", e)))?;
+            self.child = Some(child);
+            self.message = t(
+                "Mot de passe administrateur demandé…",
+                "Administrator password asked…",
             )
-            .to_string())
+            .to_string();
+            self.add_log(t(
+                "Élévation demandée pour cette écriture (pkexec).",
+                "Elevation requested for this write (pkexec).",
+            ));
+            Ok(())
         }
         #[cfg(not(target_os = "linux"))]
         {
             let quoted = |s: &str| s.replace('\'', "''");
-            Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    &format!(
-                        "Start-Process -FilePath '{}' -ArgumentList '--helper','{}' -Verb RunAs",
-                        quoted(&exe.display().to_string()),
-                        quoted(&dir)
-                    ),
-                ])
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            self.helper_spawned = true;
+            let mut c = Command::new("powershell");
+            c.args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Start-Process -FilePath '{}' -ArgumentList '--worker','{}' -Verb RunAs",
+                    quoted(&exe_s),
+                    quoted(&spec_s)
+                ),
+            ]);
+            sys::hide_window(&mut c);
+            c.spawn().map_err(|e| e.to_string())?;
+            self.message = t(
+                "Autorisation administrateur demandée (UAC)…",
+                "Administrator permission asked (UAC)…",
+            )
+            .to_string();
+            self.add_log(t(
+                "Élévation demandée pour cette écriture (UAC).",
+                "Elevation requested for this write (UAC).",
+            ));
             Ok(())
         }
     }
 
-    fn helper_alive(&self) -> bool {
-        self.helper.exists()
-    }
-
-    /// Follows the helper state: ready, gone, or never started.
-    fn refresh_helper(&mut self) {
-        if self.admin {
-            return;
-        }
-        let alive = self.helper_alive();
-        if alive && !self.helper_ready {
-            self.helper_ready = true;
-            self.log
-                .push(t("Assistant administrateur prêt.", "Admin helper ready.").to_string());
-            if !self.running {
-                self.message = t("Prêt", "Ready").to_string();
-            }
-        } else if !alive && self.helper_ready && !self.running {
-            self.helper_ready = false;
-            self.helper_spawned = false;
-            self.log
-                .push(t("Assistant administrateur arrêté.", "Admin helper stopped.").to_string());
-        } else if !alive
-            && !self.helper_ready
-            && self.helper_spawned
-            && self.last_event.elapsed().as_secs() > 20
-        {
-            // The terminal was closed without a password.
-            self.helper_spawned = false;
-            self.log.push(
-                tf(
-                    "Pas d'assistant : clique sur « Donner les droits » quand tu veux.",
-                    "No helper: click on « Grant rights » when you want.",
-                ),
-            );
-        }
-    }
-
     fn poll_job(&mut self) {
-        self.refresh_helper();
         if !self.running {
             return;
         }
@@ -976,14 +1006,51 @@ impl App {
         if !self.running {
             return;
         }
+        // pkexec ends when the worker ends: a code means the worker failed
+        // or the password was refused.
+        if let Some(child) = self.child.as_mut() {
+            if let Ok(Some(status)) = child.try_wait() {
+                let code = status.code().unwrap_or(-1);
+                self.child = None;
+                if self.running {
+                    self.running = false;
+                    let why: String = if code == 126 {
+                        t("Mot de passe refusé ou annulé.", "Password refused or cancelled.").to_string()
+                    } else if code == 127 {
+                        t("Élévation non autorisée.", "Elevation not allowed.").to_string()
+                    } else if self.read_pos == 0 {
+                        tf(
+                            format!("L'élévation a échoué (code {}).", code),
+                            format!("Elevation failed (code {}).", code),
+                        )
+                    } else {
+                        tf(
+                            format!("Le processus d'écriture s'est arrêté (code {}).", code),
+                            format!("The write process stopped (code {}).", code),
+                        )
+                    };
+                    self.message = why.clone();
+                    self.add_log(why);
+                    self.scan();
+                    return;
+                }
+            }
+        }
+        if !self.running {
+            return;
+        }
         if self.read_pos == 0 && !self.local {
             let secs = self.started.elapsed().as_secs();
-            self.message = if secs < 40 {
-                t("En attente de l'assistant…", "Waiting for the helper…").to_string()
+            self.message = if secs < 120 || self.child.is_some() {
+                t(
+                    "En attente des droits administrateur…",
+                    "Waiting for administrator rights…",
+                )
+                .to_string()
             } else {
                 t(
-                    "L'assistant ne répond pas. Ferme et relance BootMyUSB.",
-                    "The helper does not answer. Close BootMyUSB and open it again.",
+                    "L'écriture n'a pas démarré. Vérifie le mot de passe administrateur.",
+                    "The write did not start. Check the administrator password.",
                 )
                 .to_string()
             };
@@ -991,8 +1058,8 @@ impl App {
         }
         if self.last_event.elapsed().as_secs() > 20 && self.read_pos > 0 {
             self.message = t(
-                "Écriture en cours (plus de nouvelles de l'assistant).",
-                "Writing (no more news from the helper).",
+                "Écriture en cours (plus de nouvelles du processus).",
+                "Writing (no more news from the process).",
             )
             .to_string();
         }
@@ -1020,8 +1087,10 @@ impl App {
                 if flag == "ok" {
                     self.progress = 1.0;
                     self.message = t("Terminé", "Done").to_string();
+                    self.add_log(t("Terminé.", "Done."));
                 } else {
                     self.message = tf(format!("Échec : {}", msg), format!("Failed: {}", msg));
+                    self.add_log(self.message.clone());
                 }
                 self.running = false;
                 self.scan();
@@ -1051,33 +1120,33 @@ impl App {
             events: self.events.clone(),
             cancel: self.cancel.clone(),
             lang: i18n::code().to_string(),
+            serial: disk.serial.clone(),
+            size: disk.size,
+            log: self.log_file.clone(),
         };
         self.log.clear();
         self.progress = 0.0;
         self.running = true;
+        self.child = None;
         self.local = self.admin;
         let result = self.prepare_files(&spec).and_then(|path| {
             if self.admin {
                 self.spawn_local(&path)
-            } else if self.helper_alive() {
-                self.message = t("Tâche envoyée à l'assistant", "Task sent to the helper").to_string();
-                self.log
-                    .push(t("Tâche envoyée à l'assistant administrateur.", "Task sent to the admin helper.").to_string());
-                Ok(())
             } else {
-                Err(t(
-                    "Droits administrateur absents. Clique sur « Donner les droits ».",
-                    "No admin rights. Click on « Grant rights ».",
-                )
-                .to_string())
+                self.spawn_elevated(&path)
             }
         });
         match result {
-            Ok(()) => {}
+            Ok(()) => {
+                self.add_log(t(
+                    "Tâche envoyée au processus d'écriture.",
+                    "Task sent to the write process.",
+                ));
+            }
             Err(e) => {
                 self.running = false;
                 self.message = e.clone();
-                self.log.push(e);
+                self.add_log(e);
             }
         }
     }
@@ -1090,22 +1159,18 @@ impl App {
         }
         let _ = std::fs::write(&self.cancel, b"1");
         self.message = t("Annulation demandée…", "Cancel requested…").to_string();
-        self.log
-                        .push(
-            t(
-                "Annulation demandée. L'assistant s'arrête au prochain bloc.",
-                "Cancel requested. The helper stops after the current block.",
-            )
-            .to_string(),
-        );
+        self.add_log(t(
+            "Annulation demandée. L'écriture s'arrête au prochain bloc.",
+            "Cancel requested. The write stops after the current block.",
+        ));
     }
 }
 
 impl Drop for App {
     fn drop(&mut self) {
-        // The helper must not keep writing after the window is gone.
-        if self.helper_spawned || self.helper_alive() {
-            let _ = std::fs::write(self.dir.join("helper-stop"), b"1");
+        // A write must not continue after the window is gone.
+        if self.running {
+            let _ = std::fs::write(&self.cancel, b"1");
         }
     }
 }
@@ -1115,15 +1180,6 @@ impl eframe::App for App {
         self.frames += 1;
         self.poll_scan();
         self.poll_job();
-        // Ask for the password once, at launch.
-        if !self.admin
-            && !self.sandbox
-            && self.shot.is_none()
-            && !self.helper_spawned
-            && !self.helper_alive()
-        {
-            let _ = self.spawn_helper();
-        }
         if self.running {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
@@ -1163,13 +1219,10 @@ impl eframe::App for App {
             }
             let badge = if self.admin {
                 egui::RichText::new(t("administrateur", "administrator")).color(egui::Color32::from_rgb(85, 200, 130))
-            } else if self.helper_ready {
-                egui::RichText::new(t("administrateur (assistant prêt)", "administrator (helper ready)"))
-                    .color(egui::Color32::from_rgb(85, 200, 130))
             } else {
                 egui::RichText::new(t(
-                    "droits administrateur demandés au lancement",
-                    "admin rights requested at launch",
+                    "droits administrateur demandés à l'écriture",
+                    "admin rights asked when writing",
                 ))
                     .color(egui::Color32::from_rgb(220, 170, 80))
             };
@@ -1365,13 +1418,6 @@ impl App {
                 if ui.add_enabled(self.running, egui::Button::new(t("Annuler", "Cancel"))).clicked() {
                     self.cancel_job();
                 }
-                if !self.admin && !self.helper_ready && ui.button(t("Donner les droits", "Grant rights")).clicked() {
-                    self.helper_spawned = false;
-                    if let Err(e) = self.spawn_helper() {
-                        self.message = e.clone();
-                        self.log.push(e);
-                    }
-                }
                 ui.add(
                     egui::ProgressBar::new(self.progress)
                         .desired_width(ui.available_width())
@@ -1393,6 +1439,14 @@ impl App {
                         ui.monospace(line);
                     }
                 });
+            ui.label(
+                egui::RichText::new(tf(
+                    format!("Journal : {}", self.log_file.display()),
+                    format!("Log file: {}", self.log_file.display()),
+                ))
+                .small()
+                .weak(),
+            );
         });
     }
 
@@ -1477,8 +1531,8 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(t(
-                        "L'écriture se fait avec l'assistant administrateur.",
-                        "The write runs with the admin helper.",
+                        "Le mot de passe administrateur sera demandé.",
+                        "Your administrator password will be asked.",
                     ))
                     .small()
                     .weak(),
@@ -1527,8 +1581,8 @@ fn worker_main(spec_path: &str) -> i32 {
     } else {
         i18n::Lang::En
     });
-    let ctx = Ctx::to_file(spec.events.clone(), spec.cancel.clone());
-    // One writer at a time: a second helper stops at once.
+    let ctx = Ctx::to_file(spec.events.clone(), spec.cancel.clone()).with_log(spec.log.clone());
+    // One writer at a time: a second writer stops at once.
     let lock = spec.events.with_extension("lock");
     if std::fs::OpenOptions::new()
         .write(true)
@@ -1562,60 +1616,8 @@ fn worker_main(spec_path: &str) -> i32 {
     }
 }
 
-/// Root helper: waits for tasks written by the window, runs them, exits on
-/// request or after 15 minutes without work.
-fn helper_main(dir: &str) -> i32 {
-    let dir = PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let pid = dir.join("helper.pid");
-    let _ = std::fs::remove_file(dir.join("helper-stop"));
-    if std::fs::write(&pid, std::process::id().to_string()).is_err() {
-        eprintln!("{}", tf(format!("Impossible d'écrire {}", pid.display()), format!("Cannot write {}", pid.display())));
-        return 2;
-    }
-    let mut last_work = Instant::now();
-    loop {
-        if dir.join("helper-stop").exists() {
-            break;
-        }
-        let mut jobs: Vec<PathBuf> = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for entry in rd.flatten() {
-                let path = entry.path();
-                let name = match path.file_name() {
-                    Some(n) => n.to_string_lossy().to_string(),
-                    None => continue,
-                };
-                if name.starts_with('q') && name.ends_with(".spec") {
-                    jobs.push(path);
-                }
-            }
-        }
-        jobs.sort();
-        if jobs.is_empty() {
-            if last_work.elapsed().as_secs() > 900 {
-                break;
-            }
-            thread::sleep(std::time::Duration::from_millis(300));
-            continue;
-        }
-        for job in jobs {
-            worker_main(&job.to_string_lossy());
-            let _ = std::fs::remove_file(&job);
-            last_work = Instant::now();
-        }
-    }
-    let _ = std::fs::remove_file(&pid);
-    0
-}
-
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-
-    if let Some(i) = args.iter().position(|a| a == "--helper") {
-        let dir = args.get(i + 1).cloned().unwrap_or_default();
-        std::process::exit(helper_main(&dir));
-    }
 
     if let Some(i) = args.iter().position(|a| a == "--worker") {
         let path = args.get(i + 1).cloned().unwrap_or_default();
@@ -1728,6 +1730,9 @@ mod tests {
             events: PathBuf::from("/tmp/e.log"),
             cancel: PathBuf::from("/tmp/c"),
             lang: "fr".into(),
+            serial: "ABC123".into(),
+            size: 16_000_000_000,
+            log: PathBuf::from("/tmp/bootmyusb.log"),
         };
         let back = JobSpec::decode(&spec.encode()).unwrap();
         assert_eq!(back.device, spec.device);
@@ -1736,6 +1741,30 @@ mod tests {
         assert!(back.verify);
         assert!(!back.badblocks);
         assert_eq!(back.events, spec.events);
+        assert_eq!(back.serial, spec.serial);
+        assert_eq!(back.size, spec.size);
+        assert_eq!(back.log, spec.log);
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(10_957), (2000, 1, 1));
+        assert_eq!(civil_from_days(20_804), (2026, 12, 17));
+        assert!(stamp().ends_with('Z'));
+        assert_eq!(stamp().len(), 20);
+    }
+
+    #[test]
+    fn log_file_gets_lines() {
+        let path = std::env::temp_dir().join("bootmyusb-t.log");
+        let _ = std::fs::remove_file(&path);
+        write_log(&path, "première ligne");
+        write_log(&path, "second line");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.contains("première ligne"));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! English is the default. French is used when the system speaks French.
 //! `BOOTMYUSB_LANG=fr` or `BOOTMYUSB_LANG=en` forces a language.
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -11,7 +11,8 @@ pub enum Lang {
     En,
 }
 
-static LANG: OnceLock<Lang> = OnceLock::new();
+/// 0 = not detected yet, 1 = French, 2 = English.
+static LANG: AtomicU8 = AtomicU8::new(0);
 
 fn from_value(value: &str) -> Option<Lang> {
     let value = value.trim().to_ascii_lowercase();
@@ -44,12 +45,33 @@ pub fn detect() -> Lang {
 }
 
 pub fn lang() -> Lang {
-    *LANG.get_or_init(detect)
+    match LANG.load(Ordering::Relaxed) {
+        1 => Lang::Fr,
+        2 => Lang::En,
+        _ => {
+            let value = match detect() {
+                Lang::Fr => 1,
+                Lang::En => 2,
+            };
+            let _ = LANG.compare_exchange(0, value, Ordering::Relaxed, Ordering::Relaxed);
+            if LANG.load(Ordering::Relaxed) == 1 {
+                Lang::Fr
+            } else {
+                Lang::En
+            }
+        }
+    }
 }
 
 /// Sets the language. Used by the worker, which gets it from the task.
 pub fn set(lang: Lang) {
-    let _ = LANG.set(lang);
+    LANG.store(
+        match lang {
+            Lang::Fr => 1,
+            Lang::En => 2,
+        },
+        Ordering::Relaxed,
+    );
 }
 
 pub fn is_fr() -> bool {

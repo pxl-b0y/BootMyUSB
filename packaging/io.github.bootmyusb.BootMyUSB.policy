@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>BootMyUSB</vendor>
+  <vendor_url>https://github.com/nt-b3st/BootMyUSB</vendor_url>
+  <action id="io.github.bootmyusb.BootMyUSB.write">
+    <description>Write to a USB drive</description>
+    <message>Authentication is required to write to a USB drive</message>
+    <icon_name>bootmyusb</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/bootmyusb</annotate>
+  </action>
+</policyconfig>

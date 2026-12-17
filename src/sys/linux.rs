@@ -14,6 +14,9 @@ pub fn sandboxed() -> bool {
     in_sandbox()
 }
 
+/// No console window to hide on Linux.
+pub fn hide_window(_cmd: &mut std::process::Command) {}
+
 /// Commands must run on the host when the program is sandboxed.
 pub fn command(prog: &str, args: &[&str]) -> (String, Vec<String>) {
     let mut full: Vec<String> = args.iter().map(|s| s.to_string()).collect();
@@ -178,6 +181,41 @@ pub fn list_disks() -> Vec<Disk> {
         });
     }
     disks
+}
+
+/// Checks that the target disk is still the same (size, serial number).
+pub fn check_target(dev: &str, serial: &str, size: u64) -> Result<(), String> {
+    if size == 0 && serial.is_empty() {
+        return Ok(());
+    }
+    let disks = list_disks();
+    let Some(d) = disks.iter().find(|d| d.id == dev) else {
+        return Err(i18n::tf(
+            format!("La cible {} n'est plus là. Écriture annulée.", dev),
+            format!("Target {} is gone. Write cancelled.", dev),
+        ));
+    };
+    if size != 0 && d.size != size {
+        return Err(i18n::tf(
+            format!(
+                "La taille de {} a changé ({} au lieu de {}). Écriture annulée.",
+                dev,
+                d.size,
+                size
+            ),
+            format!(
+                "The size of {} changed ({} instead of {}). Write cancelled.",
+                dev, d.size, size
+            ),
+        ));
+    }
+    if !serial.is_empty() && !d.serial.is_empty() && d.serial != serial {
+        return Err(i18n::tf(
+            format!("Le disque {} a changé (numéro de série différent). Écriture annulée.", dev),
+            format!("Disk {} changed (different serial number). Write cancelled.", dev),
+        ));
+    }
+    Ok(())
 }
 
 pub fn open_device(dev: &str) -> Result<File, String> {

@@ -5,9 +5,19 @@
 
 use crate::{i18n, run, run_stream, Ctx, Disk, Part};
 use std::fs::{File, OpenOptions};
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+
+/// No console window for the child process (diskpart, powershell...).
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn sandboxed() -> bool {
     false
+}
+
+/// Single place that hides the console windows on Windows.
+pub fn hide_window(cmd: &mut Command) {
+    cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 pub fn command(prog: &str, args: &[&str]) -> (String, Vec<String>) {
@@ -102,6 +112,41 @@ pub fn list_disks() -> Vec<Disk> {
         });
     }
     disks
+}
+
+/// Checks that the target disk is still the same (size, serial number).
+pub fn check_target(dev: &str, serial: &str, size: u64) -> Result<(), String> {
+    if size == 0 && serial.is_empty() {
+        return Ok(());
+    }
+    let disks = list_disks();
+    let Some(d) = disks.iter().find(|d| d.id == dev) else {
+        return Err(i18n::tf(
+            format!("La cible {} n'est plus là. Écriture annulée.", dev),
+            format!("Target {} is gone. Write cancelled.", dev),
+        ));
+    };
+    if size != 0 && d.size != size {
+        return Err(i18n::tf(
+            format!(
+                "La taille de {} a changé ({} au lieu de {}). Écriture annulée.",
+                dev,
+                d.size,
+                size
+            ),
+            format!(
+                "The size of {} changed ({} instead of {}). Write cancelled.",
+                dev, d.size, size
+            ),
+        ));
+    }
+    if !serial.is_empty() && !d.serial.is_empty() && d.serial != serial {
+        return Err(i18n::tf(
+            format!("Le disque {} a changé (numéro de série différent). Écriture annulée.", dev),
+            format!("Disk {} changed (different serial number). Write cancelled.", dev),
+        ));
+    }
+    Ok(())
 }
 
 pub fn open_device(dev: &str) -> Result<File, String> {

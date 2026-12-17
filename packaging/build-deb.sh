@@ -16,6 +16,7 @@ trap 'rm -rf "$root"' EXIT
 install -Dm755 "$BIN" "$root/usr/bin/bootmyusb"
 install -Dm644 packaging/bootmyusb.desktop "$root/usr/share/applications/bootmyusb.desktop"
 install -Dm644 packaging/bootmyusb.svg "$root/usr/share/icons/hicolor/scalable/apps/bootmyusb.svg"
+install -Dm644 packaging/io.github.bootmyusb.BootMyUSB.policy "$root/usr/share/polkit-1/actions/io.github.bootmyusb.BootMyUSB.policy"
 install -d "$root/usr/share/doc/bootmyusb"
 
 size="$(du -sk "$root/usr" | cut -f1)"
@@ -29,20 +30,21 @@ Section: utils
 Priority: optional
 Installed-Size: $size
 Depends: libc6 (>= 2.43)
-Recommends: parted, dosfstools, exfatprogs, ntfs-3g, e2fsprogs, pkexec
-Homepage: https://github.com/pbatard/rufus
+Recommends: parted, dosfstools, exfatprogs, ntfs-3g, e2fsprogs, pkexec, polkitd
+Homepage: https://github.com/nt-b3st/BootMyUSB
 Description: Crée des clés USB amorçables depuis une image ISO
  BootMyUSB écrit une image ISO/IMG sur une clé USB, vérifie la copie
  avec une empreinte SHA-256, et formate la clé en FAT32, exFAT, NTFS
  ou ext4 avec une table MBR ou GPT.
  .
- C'est un dérivé de Rufus, réécrit pour Linux et Windows.
+ Inspiré de Rufus, avec son propre code, pour Linux et Windows.
 
 EOF
 
 cat > "$root/usr/share/doc/bootmyusb/copyright" <<'EOF'
 BootMyUSB
-Dérivé de Rufus (https://github.com/pbatard/rufus), par Pete Batard.
+Code indépendant, inspiré de Rufus (https://github.com/pbatard/rufus),
+sans aucun code de Rufus.
 Licence : GPL-3.0-or-later.
 Le texte complet de la licence se trouve dans /usr/share/common-licenses/GPL-3.
 EOF

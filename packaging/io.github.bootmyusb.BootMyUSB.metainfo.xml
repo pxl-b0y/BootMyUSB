@@ -12,7 +12,7 @@
       en FAT32, exFAT, NTFS ou ext4 avec une table MBR ou GPT.
     </p>
     <p>
-      C'est un dérivé de Rufus, réécrit pour Linux et Windows.
+      Inspiré de Rufus, avec son propre code, pour Linux et Windows.
       Le disque système est toujours exclu de la liste.
     </p>
   </description>
@@ -20,6 +20,9 @@
   <developer_name>BootMyUSB contributors</developer_name>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.0" date="2026-12-17">
+      <p>Sécurité : mot de passe demandé à chaque écriture (pkexec), disque cible revérifié avant écriture, journal dans un fichier.</p>
+    </release>
     <release version="1.1.0" date="2026-12-10">
       <p>Interface bilingue : anglais par défaut, français si le système est en français.</p>
     </release>

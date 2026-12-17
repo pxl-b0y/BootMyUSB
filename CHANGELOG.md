@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0 — 17 December 2026
+
+Security and daily-use changes.
+
+- One elevation per write: on Linux, `pkexec`/polkit asks the password for
+  each write; on Windows, UAC does. The 15-minute root helper is removed:
+  no root process stays alive after a write.
+- The target disk (size, serial number) is checked again just before the
+  write. If the disk changed, the write is cancelled.
+- Every write is saved in a log file (`~/.cache/bootmyusb/bootmyusb.log` on
+  Linux), with a date and time for each line. The file rotates at 2 MB.
+- `CREATE_NO_WINDOW` hides the diskpart and PowerShell windows on Windows.
+- README: "inspired by Rufus" instead of "derived from Rufus"; the code is
+  independent and uses its own GPL-3.0-or-later licence.
+- README: comparison table BootMyUSB / balenaEtcher / Ventoy.
+- Linux packages install a polkit policy for the password prompt.
+
 ## 1.1.0 — 10 December 2026
 
 - Bilingual interface: English and French. The language follows the system
