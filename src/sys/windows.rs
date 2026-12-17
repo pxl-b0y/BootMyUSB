@@ -116,37 +116,25 @@ pub fn list_disks() -> Vec<Disk> {
 
 /// Checks that the target disk is still the same (size, serial number).
 pub fn check_target(dev: &str, serial: &str, size: u64) -> Result<(), String> {
-    if size == 0 && serial.is_empty() {
-        return Ok(());
-    }
-    let disks = list_disks();
-    let Some(d) = disks.iter().find(|d| d.id == dev) else {
-        return Err(i18n::tf(
-            format!("La cible {} n'est plus là. Écriture annulée.", dev),
-            format!("Target {} is gone. Write cancelled.", dev),
-        ));
-    };
-    if size != 0 && d.size != size {
-        return Err(i18n::tf(
-            format!(
-                "La taille de {} a changé ({} au lieu de {}). Écriture annulée.",
-                dev,
-                d.size,
-                size
-            ),
-            format!(
-                "The size of {} changed ({} instead of {}). Write cancelled.",
-                dev, d.size, size
-            ),
-        ));
-    }
-    if !serial.is_empty() && !d.serial.is_empty() && d.serial != serial {
-        return Err(i18n::tf(
-            format!("Le disque {} a changé (numéro de série différent). Écriture annulée.", dev),
-            format!("Disk {} changed (different serial number). Write cancelled.", dev),
-        ));
-    }
-    Ok(())
+    crate::target_matches(dev, serial, size, &list_disks())
+}
+
+/// Starts the worker with administrator rights (UAC). The PowerShell process
+/// waits for the worker and returns its exit code; 126 means UAC was refused
+/// or cancelled.
+pub fn elevate(exe: &str, spec: &str) -> Result<std::process::Child, String> {
+    let quoted = |s: &str| s.replace('\'', "''");
+    // The spec path gets double quotes: it may contain spaces.
+    let script = format!(
+        "try {{ $p = Start-Process -FilePath '{}' -ArgumentList '--worker','\"{}\"' -Verb RunAs -PassThru -Wait; exit $p.ExitCode }} catch {{ exit 126 }}",
+        quoted(exe),
+        quoted(spec)
+    );
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-Command", &script]);
+    hide_window(&mut c);
+    c.spawn()
+        .map_err(|e| i18n::tf(format!("powershell : {}", e), format!("powershell: {}", e)))
 }
 
 pub fn open_device(dev: &str) -> Result<File, String> {
@@ -234,7 +222,6 @@ pub fn format(dev: &str, fs: &str, label: &str, scheme: &str, ctx: &Ctx) -> Resu
     }
     script.push_str("assign\n");
     diskpart(&script, ctx)?;
-    let _ = run("cmd", &["/C", "echo.", ">", "nul"]);
     ctx.log(i18n::tf(
         format!("Disque {} formaté en {}.", dev, fs),
         format!("Disk {} formatted as {}.", dev, fs),

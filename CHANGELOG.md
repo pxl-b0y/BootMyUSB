@@ -15,7 +15,7 @@ Security and daily-use changes.
 - README: "inspired by Rufus" instead of "derived from Rufus"; the code is
   independent and uses its own GPL-3.0-or-later licence.
 - README: comparison table BootMyUSB / balenaEtcher / Ventoy.
-- Linux packages install a polkit policy for the password prompt.
+- The .deb and .rpm packages install a polkit policy for the password prompt.
 
 ## 1.1.0 — 10 December 2026
 

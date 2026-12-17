@@ -185,37 +185,24 @@ pub fn list_disks() -> Vec<Disk> {
 
 /// Checks that the target disk is still the same (size, serial number).
 pub fn check_target(dev: &str, serial: &str, size: u64) -> Result<(), String> {
-    if size == 0 && serial.is_empty() {
-        return Ok(());
+    crate::target_matches(dev, serial, size, &list_disks())
+}
+
+/// Starts the worker with administrator rights through pkexec (polkit).
+pub fn elevate(exe: &str, spec: &str) -> Result<std::process::Child, String> {
+    if !crate::which("pkexec") {
+        return Err(i18n::t(
+            "pkexec est introuvable. Installe polkit (paquet pkexec).",
+            "pkexec not found. Install polkit (pkexec package).",
+        )
+        .to_string());
     }
-    let disks = list_disks();
-    let Some(d) = disks.iter().find(|d| d.id == dev) else {
-        return Err(i18n::tf(
-            format!("La cible {} n'est plus là. Écriture annulée.", dev),
-            format!("Target {} is gone. Write cancelled.", dev),
-        ));
-    };
-    if size != 0 && d.size != size {
-        return Err(i18n::tf(
-            format!(
-                "La taille de {} a changé ({} au lieu de {}). Écriture annulée.",
-                dev,
-                d.size,
-                size
-            ),
-            format!(
-                "The size of {} changed ({} instead of {}). Write cancelled.",
-                dev, d.size, size
-            ),
-        ));
-    }
-    if !serial.is_empty() && !d.serial.is_empty() && d.serial != serial {
-        return Err(i18n::tf(
-            format!("Le disque {} a changé (numéro de série différent). Écriture annulée.", dev),
-            format!("Disk {} changed (different serial number). Write cancelled.", dev),
-        ));
-    }
-    Ok(())
+    std::process::Command::new("pkexec")
+        .arg(exe)
+        .arg("--worker")
+        .arg(spec)
+        .spawn()
+        .map_err(|e| i18n::tf(format!("pkexec : {}", e), format!("pkexec: {}", e)))
 }
 
 pub fn open_device(dev: &str) -> Result<File, String> {

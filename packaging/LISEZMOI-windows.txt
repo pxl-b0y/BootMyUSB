@@ -1,20 +1,23 @@
-BootMyUSB 1.0.0 - Windows x64
+BootMyUSB 1.2.0 - Windows x64
 =============================
 
 Aucune installation.
 
-1. Copie BootMyUSB.exe dans un dossier, par exemple Documents\BootMyUSB.
+1. Décompresse le fichier zip, puis copie BootMyUSB.exe dans un dossier,
+   par exemple Documents\BootMyUSB.
 2. Double-clique sur BootMyUSB.exe.
    Windows peut afficher « Windows a protégé votre PC » (fichier non signé).
    Clique sur « Informations complémentaires », puis « Exécuter quand même ».
-3. Le navigateur s'ouvre sur l'interface.
-   Garde la fenêtre noire ouverte : la fermer arrête le programme.
-4. Pour écrire sur une clé USB, clique sur « Relancer en administrateur »
-   et accepte la demande Windows (UAC).
+3. La fenêtre s'ouvre directement. Aucun navigateur, aucune fenêtre noire.
+4. Pour écrire sur une clé USB, clique sur « Démarrer ».
+   Windows demande l'autorisation administrateur (UAC) pour chaque écriture.
 
-Raccourci : clic droit sur BootMyUSB.exe, « Envoyer vers », « Bureau ».
+Le journal de chaque écriture est enregistré dans un fichier. Le chemin est
+affiché en bas du cadre « Journal ».
 
 Fonctions : écriture d'ISO/IMG, vérification SHA-256, formatage FAT32/exFAT/NTFS,
 tables MBR/GPT, journal détaillé. Le disque système est toujours exclu.
+Sous Windows, l'écriture et le formatage n'ont pas encore été essayés sur une
+vraie machine.
 
-Licence GPL-3.0-or-later. Dérivé de Rufus (pbatard/rufus).
+Licence GPL-3.0-or-later. Code indépendant, inspiré de Rufus (pbatard/rufus).

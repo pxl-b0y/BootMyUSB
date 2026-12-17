@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -58,15 +58,9 @@ pub struct Disk {
     pub parts: Vec<Part>,
 }
 
-pub enum Event {
-    Log(String),
-    Progress(f64, String),
-}
-
 enum Sink {
     None,
     File(PathBuf),
-    Chan(Sender<Event>),
 }
 
 pub struct Ctx {
@@ -95,15 +89,6 @@ impl Ctx {
         }
     }
 
-    pub fn to_chan(tx: Sender<Event>) -> Ctx {
-        Ctx {
-            sink: Sink::Chan(tx),
-            cancel: Arc::new(AtomicBool::new(false)),
-            cancel_path: None,
-            log_file: None,
-        }
-    }
-
     /// Also writes every log line to this file.
     pub fn with_log(mut self, path: PathBuf) -> Ctx {
         if !path.as_os_str().is_empty() {
@@ -119,9 +104,6 @@ impl Ctx {
         }
         match &self.sink {
             Sink::None => {}
-            Sink::Chan(tx) => {
-                let _ = tx.send(Event::Log(line));
-            }
             Sink::File(p) => {
                 // The terminal fallback shows the same lines live.
                 if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
@@ -138,9 +120,6 @@ impl Ctx {
         let frac = frac.clamp(0.0, 1.0);
         match &self.sink {
             Sink::None => {}
-            Sink::Chan(tx) => {
-                let _ = tx.send(Event::Progress(frac, msg.to_string()));
-            }
             Sink::File(p) => {
                 if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
                     eprintln!("{:3.0}% {}", frac * 100.0, msg);
@@ -334,9 +313,41 @@ fn state_dir() -> PathBuf {
     }
 }
 
+/// Checks that the target disk is still the same (size, serial number).
+pub fn target_matches(dev: &str, serial: &str, size: u64, disks: &[Disk]) -> Result<(), String> {
+    if size == 0 && serial.is_empty() {
+        return Ok(());
+    }
+    let Some(d) = disks.iter().find(|d| d.id == dev) else {
+        return Err(tf(
+            format!("La cible {} n'est plus là. Écriture annulée.", dev),
+            format!("Target {} is gone. Write cancelled.", dev),
+        ));
+    };
+    if size != 0 && d.size != size {
+        return Err(tf(
+            format!(
+                "La taille de {} a changé ({} au lieu de {}). Écriture annulée.",
+                dev, d.size, size
+            ),
+            format!(
+                "The size of {} changed ({} instead of {}). Write cancelled.",
+                dev, d.size, size
+            ),
+        ));
+    }
+    if !serial.is_empty() && !d.serial.is_empty() && d.serial != serial {
+        return Err(tf(
+            format!("Le disque {} a changé (numéro de série différent). Écriture annulée.", dev),
+            format!("Disk {} changed (different serial number). Write cancelled.", dev),
+        ));
+    }
+    Ok(())
+}
+
 /// Looks for a program in PATH.
 #[cfg(target_os = "linux")]
-fn which(prog: &str) -> bool {
+pub fn which(prog: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).any(|p| p.join(prog).is_file()))
         .unwrap_or(false)
@@ -405,7 +416,6 @@ pub fn run_stream(cmd: &str, args: &[&str], ctx: &Ctx) -> i32 {
     for r in readers {
         let sink = match &ctx.sink {
             Sink::None => Sink::None,
-            Sink::Chan(tx) => Sink::Chan(tx.clone()),
             Sink::File(p) => Sink::File(p.clone()),
         };
         let cancel = ctx.cancel.clone();
@@ -928,22 +938,9 @@ impl App {
         let exe_s = exe.display().to_string();
         let spec_s = spec_path.display().to_string();
         self.last_event = Instant::now();
-        #[cfg(target_os = "linux")]
-        {
-            if !which("pkexec") {
-                return Err(t(
-                    "pkexec est introuvable. Installe polkit (paquet pkexec).",
-                    "pkexec not found. Install polkit (pkexec package).",
-                )
-                .to_string());
-            }
-            let child = Command::new("pkexec")
-                .arg(&exe_s)
-                .arg("--worker")
-                .arg(&spec_s)
-                .spawn()
-                .map_err(|e| tf(format!("pkexec : {}", e), format!("pkexec: {}", e)))?;
-            self.child = Some(child);
+        let child = sys::elevate(&exe_s, &spec_s)?;
+        self.child = Some(child);
+        if cfg!(target_os = "linux") {
             self.message = t(
                 "Mot de passe administrateur demandé…",
                 "Administrator password asked…",
@@ -953,23 +950,7 @@ impl App {
                 "Élévation demandée pour cette écriture (pkexec).",
                 "Elevation requested for this write (pkexec).",
             ));
-            Ok(())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let quoted = |s: &str| s.replace('\'', "''");
-            let mut c = Command::new("powershell");
-            c.args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Start-Process -FilePath '{}' -ArgumentList '--worker','{}' -Verb RunAs",
-                    quoted(&exe_s),
-                    quoted(&spec_s)
-                ),
-            ]);
-            sys::hide_window(&mut c);
-            c.spawn().map_err(|e| e.to_string())?;
+        } else {
             self.message = t(
                 "Autorisation administrateur demandée (UAC)…",
                 "Administrator permission asked (UAC)…",
@@ -979,35 +960,30 @@ impl App {
                 "Élévation demandée pour cette écriture (UAC).",
                 "Elevation requested for this write (UAC).",
             ));
-            Ok(())
         }
+        Ok(())
     }
 
     fn poll_job(&mut self) {
-        if !self.running {
-            return;
-        }
-        let mut got = false;
-        if let Ok(mut f) = File::open(&self.events) {
-            if f.seek(SeekFrom::Start(self.read_pos)).is_ok() {
-                let mut text = String::new();
-                if f.read_to_string(&mut text).is_ok() && !text.is_empty() {
-                    got = true;
-                    self.read_pos += text.len() as u64;
-                    for line in text.lines() {
-                        self.apply_event(line);
+        if self.running {
+            let mut got = false;
+            if let Ok(mut f) = File::open(&self.events) {
+                if f.seek(SeekFrom::Start(self.read_pos)).is_ok() {
+                    let mut text = String::new();
+                    if f.read_to_string(&mut text).is_ok() && !text.is_empty() {
+                        got = true;
+                        self.read_pos += text.len() as u64;
+                        for line in text.lines() {
+                            self.apply_event(line);
+                        }
                     }
                 }
             }
+            if got {
+                self.last_event = Instant::now();
+            }
         }
-        if got {
-            self.last_event = Instant::now();
-        }
-        if !self.running {
-            return;
-        }
-        // pkexec ends when the worker ends: a code means the worker failed
-        // or the password was refused.
+        // Always reap the elevation process, even after a finished job.
         if let Some(child) = self.child.as_mut() {
             if let Ok(Some(status)) = child.try_wait() {
                 let code = status.code().unwrap_or(-1);
@@ -1018,6 +994,10 @@ impl App {
                         t("Mot de passe refusé ou annulé.", "Password refused or cancelled.").to_string()
                     } else if code == 127 {
                         t("Élévation non autorisée.", "Elevation not allowed.").to_string()
+                    } else if code == 2 {
+                        t("Tâche illisible.", "Cannot read the task.").to_string()
+                    } else if code == 3 {
+                        t("Une autre écriture est déjà en cours.", "Another write is already running.").to_string()
                     } else if self.read_pos == 0 {
                         tf(
                             format!("L'élévation a échoué (code {}).", code),
@@ -1672,7 +1652,6 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    let shot_done = shot.clone();
     eframe::run_native(
         "BootMyUSB",
         options,
@@ -1680,7 +1659,6 @@ fn main() -> eframe::Result<()> {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             cc.egui_ctx
                 .all_styles_mut(|style| style.spacing.item_spacing = egui::vec2(8.0, 6.0));
-            let _ = &shot_done;
             Ok(Box::new(App::new(shot.clone())))
         }),
     )
@@ -1753,6 +1731,24 @@ mod tests {
         assert_eq!(civil_from_days(20_804), (2026, 12, 17));
         assert!(stamp().ends_with('Z'));
         assert_eq!(stamp().len(), 20);
+    }
+
+    #[test]
+    fn target_check() {
+        let d = Disk {
+            id: "/dev/sdz".into(),
+            name: "x".into(),
+            model: "m".into(),
+            size: 1000,
+            tran: "usb".into(),
+            serial: "SER1".into(),
+            parts: Vec::new(),
+        };
+        assert!(target_matches("/dev/sdz", "SER1", 1000, &[d.clone()]).is_ok());
+        assert!(target_matches("/dev/sdz", "SER2", 1000, &[d.clone()]).is_err());
+        assert!(target_matches("/dev/sdz", "SER1", 999, &[d.clone()]).is_err());
+        assert!(target_matches("/dev/sdy", "SER1", 1000, &[d.clone()]).is_err());
+        assert!(target_matches("/dev/sdz", "", 0, &[]).is_ok());
     }
 
     #[test]

@@ -37,7 +37,7 @@ BOOTMYUSB_LANG=en ./bootmyusb
 
 **Windows**
 
-Double-click `bootmyusb.exe`.
+Double-click `BootMyUSB.exe`.
 
 ## Administrator rights
 
@@ -78,7 +78,7 @@ the icon. Then start "BootMyUSB" from the menu.
 
 **Windows**
 
-Nothing to install. Put `bootmyusb.exe` where you want and run it.
+Nothing to install. Put `BootMyUSB.exe` where you want and run it.
 
 ## Packages
 
@@ -89,7 +89,7 @@ Nothing to install. Put `bootmyusb.exe` where you want and run it.
 | Fedora / openSUSE | `bootmyusb-1.2.0-1.x86_64.rpm` | `sudo dnf install ./bootmyusb-1.2.0-1.x86_64.rpm` |
 | Flatpak | `BootMyUSB-1.2.0-x86_64.flatpak` | `flatpak install --user ./BootMyUSB-1.2.0-x86_64.flatpak` |
 | Linux archive | `bootmyusb-1.2.0-linux-x86_64.tar.gz` | unpack, then `./install.sh` |
-| Windows | `BootMyUSB-1.2.0-windows-x64.zip` | unpack, then `bootmyusb.exe` |
+| Windows | `BootMyUSB-1.2.0-windows-x64.zip` | unpack, then `BootMyUSB.exe` |
 
 The published packages are built on Ubuntu 26.04 (glibc 2.43). On an older
 distribution, rebuild with `make deb`, `make rpm` or `make appimage`: the
